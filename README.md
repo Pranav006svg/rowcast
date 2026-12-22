@@ -6,6 +6,10 @@ Rowcast is a SQL database being written from scratch in Java, with a small neura
 
 **In progress.** This is the first day. It cannot run SQL yet. What exists is the build, an in-memory page store, and an experiment showing that this kind of Java code can run inside a web page.
 
+## Why
+
+I've used MySQL since 10th standard and have made more than 50 databases with it, but I never knew what happened after I pressed Enter. I'm building my own database to find out.
+
 ## Try it
 
 You need JDK 25. The second command also needs Node 24.
