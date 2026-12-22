@@ -32,15 +32,15 @@ Every layer emits trace events. The website is a player for those events.
 
 ## Decisions
 
-**Java for the engine.** Readable, strongly typed, good profiling and concurrency tools. The core uses only the standard library.
+**Java for the engine.** Readable, strongly typed, good profiling tools. The core uses only the standard library.
 
-**The same engine in the browser.** The core is compiled for the browser with TeaVM, so the public demo needs no server. Disk, clock and randomness sit behind interfaces; the browser version uses memory. This is tested before anything else is built. If it does not work well enough, the site replays recorded traces from the real engine and says that it does.
+**The same engine in the browser.** The core is compiled to WebAssembly with TeaVM, so the public demo needs no server. Disk, clock and randomness sit behind interfaces; the browser version uses memory. [Tested on the first day](../bench/results/2026-12-22-browser.md): WebAssembly gave the same answers as the JVM, and compiling to JavaScript did not, so JavaScript is not used. In a browser that cannot run the WebAssembly build, the site plays recorded runs of the real engine and says so.
 
 **Pages of 4 KB with slotted rows.** Rows can grow and move inside a page without breaking references to them.
 
 **B+ tree, not a hash index.** It supports ranges and sorted reads as well as single lookups.
 
-**Write-ahead log.** A change reaches the log before its page reaches disk. After a crash, the engine replays the log. Nothing has to be undone: changes from a transaction that never committed are row versions that no query is allowed to see, and cleanup removes them later.
+**Write-ahead log.** A change reaches the log before its page reaches disk. After a crash, the engine replays the log. Nothing has to be undone: changes from a transaction that never committed are row versions that no query is allowed to see, and cleanup removes them later. [Details below](#recovery-after-a-crash).
 
 **Snapshot isolation with row versions.** Readers do not block writers. Two transactions that change the same row conflict, and one is rolled back. Snapshot isolation still allows write skew; a test demonstrates it instead of hiding it.
 
@@ -49,6 +49,43 @@ Every layer emits trace events. The website is a player for those events.
 **Pull-based execution.** Each operator asks the one below for the next row. Simple to read, easy to trace, slower than batch execution.
 
 **Cost-based planner.** Dynamic programming over join orders for small queries, a greedy method beyond that.
+
+## Recovery after a crash
+
+Two files matter: the data file, made of pages, and the log. Every log record carries a checksum.
+
+### Which transactions committed?
+
+A transaction is committed when its commit record is complete in the log and the log has been flushed to disk. `COMMIT` reports success only after that flush.
+
+Each row version stores the number of the transaction that created it and, if it was deleted, the one that deleted it. To judge those numbers, the engine keeps one short list: transactions that have **not** committed but may have left versions in pages. A number that has been used and is not on the list is committed.
+
+A checkpoint saves this list and the next unused transaction number. After a crash, the engine:
+
+1. loads the list and the number from the last complete checkpoint;
+2. reads the log forward from there, adding each transaction it meets to the list and taking it off when it finds its commit record;
+3. stops at the first record that is incomplete or fails its checksum, which is where the crash cut the log;
+4. treats every transaction still on the list as rolled back, and continues numbering above the highest number seen.
+
+Example: transaction 7 adds a row and commits. Transaction 8 adds a row, and the power fails before its commit record is flushed. Both rows may be in the data file. After recovery 8 is on the list and 7 is not, so queries see only the row from 7. Cleanup removes the versions 8 created and clears its delete marks, then takes 8 off the list.
+
+If the crash comes after the flush but before the client hears back, the transaction is committed even though the client was never told.
+
+### How is a half-written page repaired?
+
+A 4 KB page is not always written in one go. A power cut can leave the first half new and the second half old. The page's checksum shows the damage but cannot fix it, and replaying a small change on top of a damaged page would not help.
+
+So the first time a page changes after a checkpoint, the log stores a copy of the **whole page** with that change made. Later changes to the page, until the next checkpoint, are logged as small records. Recovery puts the logged copy back without trusting what is in the data file, then applies the later records in order. Doing this twice gives the same result, so a crash during recovery is safe.
+
+Three rules make this work:
+
+- **Log first.** A page goes to the data file only after the log records for its changes are flushed.
+- **A checkpoint counts only when it is finished.** Between two statements, the engine writes all changed pages, flushes the data file, and only then records the checkpoint. Until that moment the old checkpoint and its log are kept. The checkpoint's position is stored in two places, written in turn, so a torn write can spoil only the newer one.
+- **One record for one change.** A B+ tree split touches several pages and is logged as a single record. It is replayed completely or not at all, so a crash cannot leave half a split.
+
+If a page fails its checksum and the log has no copy of it, the crash did not cause it. The engine reports the damaged page and does not guess.
+
+The cost is a larger log just after each checkpoint. MySQL's InnoDB solves the same problem by writing each page twice, first to a separate area called the doublewrite buffer. Copies in the log need no second area, and recovery reads the log anyway.
 
 ## The learned estimator
 
@@ -80,7 +117,7 @@ Not planned: views, triggers, stored procedures, foreign-key cascades, users and
 - The public `sqllogictest` suite, with skipped cases counted by reason.
 - Repeated kills during writes, then a check that every confirmed commit survived and no unfinished one can be seen.
 - A fake disk that loses writes that were not flushed and leaves pages half written, as a power cut can. Killing the program alone does not test this.
-- Concurrent transactions checked against the isolation level it claims.
+- Overlapping transactions checked against the isolation level it claims.
 
 ## The website
 
