@@ -1,5 +1,7 @@
 # Rowcast
 
+[![CI](https://github.com/Pranav006svg/rowcast/actions/workflows/ci.yml/badge.svg)](https://github.com/Pranav006svg/rowcast/actions/workflows/ci.yml)
+
 Rowcast is a SQL database being written from scratch in Java, with a small neural network that will help it choose faster query plans.
 
 **In progress.** This is the first day. It cannot run SQL yet. What exists is the build, an in-memory page store, and an experiment showing that this kind of Java code can run inside a web page.
@@ -28,3 +30,7 @@ The WebAssembly build gave the same answers as the JVM in Chromium, Firefox and 
 ## Credits
 
 [TeaVM](https://teavm.org) compiles the Java code for the browser.
+
+## Licence
+
+[MIT](LICENSE)
