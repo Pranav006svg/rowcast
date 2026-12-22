@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Rowcast browser experiment</title>
+<script src="engine.wasm-runtime.js"></script>
+<script type="module">
+  const names = ["pages", "btree", "filter", "join", "network"];
+
+  window.bench = async (kind) => {
+    const start = performance.now();
+    const engine = kind === "js"
+      ? await import("./engine.js")
+      : (await TeaVM.wasmGC.load("engine.wasm")).exports;
+    const loadMs = performance.now() - start;
+    const rows = [];
+    for (const name of names) {
+      const times = [];
+      let sum;
+      for (let i = 0; i < 15; i++) {
+        const t = performance.now();
+        sum = engine.run(name);
+        times.push(performance.now() - t);
+        await new Promise((next) => setTimeout(next));
+      }
+      const warm = times.slice(5).sort((a, b) => a - b);
+      rows.push({ name, first: times[0], median: (warm[4] + warm[5]) / 2, sum });
+    }
+    return { loadMs, rows };
+  };
+</script>
+</html>
