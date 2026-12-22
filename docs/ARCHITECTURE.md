@@ -40,9 +40,11 @@ Every layer emits trace events. The website is a player for those events.
 
 **B+ tree, not a hash index.** It supports ranges and sorted reads as well as single lookups.
 
-**Write-ahead log.** A change reaches the log before its page reaches disk. After a crash, the engine replays the log and undoes unfinished work.
+**Write-ahead log.** A change reaches the log before its page reaches disk. After a crash, the engine replays the log. Nothing has to be undone: changes from a transaction that never committed are row versions that no query is allowed to see, and cleanup removes them later.
 
 **Snapshot isolation with row versions.** Readers do not block writers. Two transactions that change the same row conflict, and one is rolled back. Snapshot isolation still allows write skew; a test demonstrates it instead of hiding it.
+
+**One statement at a time.** Transactions can overlap, but only between statements: the engine finishes one statement before it starts the next. This keeps the code simple and works in a browser tab. The cost is that one database cannot use several processor cores.
 
 **Pull-based execution.** Each operator asks the one below for the next row. Simple to read, easy to trace, slower than batch execution.
 
@@ -76,7 +78,8 @@ Not planned: views, triggers, stored procedures, foreign-key cascades, users and
 - Random operations on the B+ tree compared with a sorted map.
 - Random queries compared with SQLite.
 - The public `sqllogictest` suite, with skipped cases counted by reason.
-- Repeated kills during writes, then a check that every confirmed commit survived and no unfinished one did.
+- Repeated kills during writes, then a check that every confirmed commit survived and no unfinished one can be seen.
+- A fake disk that loses writes that were not flushed and leaves pages half written, as a power cut can. Killing the program alone does not test this.
 - Concurrent transactions checked against the isolation level it claims.
 
 ## The website
