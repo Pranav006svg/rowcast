@@ -1,0 +1,10 @@
+build/
+.gradle/
+.kotlin/
+node_modules/
+.playwright-mcp/
+.env
+.env.*
+.idea/
+.vscode/
+*.iml
