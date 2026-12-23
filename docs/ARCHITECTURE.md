@@ -36,7 +36,7 @@ Every layer emits trace events. The website is a player for those events.
 
 **The same engine in the browser.** The core is compiled to WebAssembly with TeaVM, so the public demo needs no server. Disk, clock and randomness sit behind interfaces; the browser version uses memory. [Tested on the first day](../bench/results/2026-12-22-browser.md): WebAssembly gave the same answers as the JVM, and compiling to JavaScript did not, so JavaScript is not used. In a browser that cannot run the WebAssembly build, the site plays recorded runs of the real engine and says so.
 
-**Pages of 4 KB with slotted rows.** Rows can grow and move inside a page without breaking references to them.
+**Pages of 4 KB with slotted rows.** Rows can move inside a page without breaking references to them. [Details below](#inside-a-page).
 
 **B+ tree, not a hash index.** It supports ranges and sorted reads as well as single lookups.
 
@@ -49,6 +49,23 @@ Every layer emits trace events. The website is a player for those events.
 **Pull-based execution.** Each operator asks the one below for the next row. Simple to read, easy to trace, slower than batch execution.
 
 **Cost-based planner.** Dynamic programming over join orders for small queries, a greedy method beyond that.
+
+## Inside a page
+
+```
+ byte 0        24                                                4096
+ | header | slot 0 | slot 1 | ->    free space    <- | row 1 | row 0 |
+```
+
+The slot list grows forward and rows grow backward. A slot holds the start and length of its row. A row's address is its page number and slot number, so the engine can slide rows together to close gaps and only the slots change.
+
+The 24-byte header holds a checksum, the page's own number, the log position of its last change, the number of slots, where the rows start and how many bytes removed rows left behind. The page number catches a good page written to the wrong place, which a checksum alone would not.
+
+**Why the header has a log position before there is a log.** It takes 8 bytes, and adding it later would change every file. Two rules below need it. Before writing a page to the data file, the engine must know how far the log has to be flushed. And it must know whether a page has already been copied to the log since the last checkpoint, even if the page has left memory and been read again. Both questions are answered by the position of the page's last change. Until the log exists, the field is zero.
+
+**What a row costs.** Each row has 18 bytes of its own: the transaction that created it (8), the one that deleted it (8) and the number of values (2). Eight-byte transaction numbers never run out, so there is no wraparound to manage; four bytes would save space but need that work. Each value starts with one byte naming its type, so a row can be read without its table's definition. That costs more than MySQL's approach of one bit per nullable column.
+
+**No row larger than a page.** A row of more than 4,068 bytes is refused. MySQL moves long values to overflow pages; Rowcast does not.
 
 ## Recovery after a crash
 
