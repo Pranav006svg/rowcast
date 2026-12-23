@@ -9,6 +9,7 @@ plugins {
 repositories { mavenCentral() }
 
 dependencies {
+    implementation(project(":engine"))
     compileOnly(teavm.libs.jsoApis)
     teavm(teavm.libs.jsoApis)
 }

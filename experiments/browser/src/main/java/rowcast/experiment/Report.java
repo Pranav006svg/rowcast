@@ -11,9 +11,9 @@ import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
- * Everything that must come out the same on the JVM and in the browser: workload checksums and the
- * library calls the engine expects to use. Not available in TeaVM 0.17.1: ByteBuffer.slice(int,
- * int), Arrays.compareUnsigned(byte[], byte[]) and ReentrantReadWriteLock.
+ * Everything that must come out the same on the JVM and in the browser: workload checksums, the
+ * engine itself, and the library calls it expects to use. Not available in TeaVM 0.17.1:
+ * ByteBuffer.slice(int, int), Arrays.compareUnsigned(byte[], byte[]) and ReentrantReadWriteLock.
  */
 final class Report {
     private Report() {}
@@ -40,6 +40,7 @@ final class Report {
         line(out, "bad cast " + throwsError(() -> ((Integer) text).intValue()));
         int[] two = new int[2];
         line(out, "bad index " + throwsError(() -> two[text.hashCode()]++));
+        for (String result : EngineCheck.results()) line(out, result);
         return out.toString();
     }
 
