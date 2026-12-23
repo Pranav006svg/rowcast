@@ -28,7 +28,7 @@ The first runs the tests. The second compiles the page and row code, and an earl
 - [`Pager`](engine/src/main/java/rowcast/storage/Pager.java) gives each page a checksum when it is written and checks it when it is read. A changed byte is reported as a damaged page, not returned as data.
 - [`RowFormat`](engine/src/main/java/rowcast/row/RowFormat.java) turns integers, decimals, text, booleans, dates and nulls into bytes. Each row also stores which transaction created it and which deleted it. Transactions themselves do not exist yet.
 - [`Trace`](engine/src/main/java/rowcast/trace/Trace.java) reports page reads and writes, row inserts and row deletes as they happen.
-- [`experiments/browser`](experiments/browser) runs the page and row code, and other database-shaped work, on the JVM and as WebAssembly, and compares the two.
+- [`experiments/browser`](experiments/browser) runs the page and row code, and other database-shaped work, on the JVM and as WebAssembly, and compares the two. CI does this in Node; `browsers.mjs` does it in Chromium, Firefox and WebKit.
 - [The architecture](docs/ARCHITECTURE.md) describes the full design, most of which is not built yet.
 
 ## Results so far
