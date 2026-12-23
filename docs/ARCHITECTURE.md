@@ -59,6 +59,8 @@ Every layer emits trace events. The website is a player for those events.
 
 The slot list grows forward and rows grow backward. A slot holds the start and length of its row. A row's address is its page number and slot number, so the engine can slide rows together to close gaps and only the slots change.
 
+**A slot is reused only when nothing points to it.** An index entry holds a row's address. If a row were removed and its slot given to a new row while an old index entry still pointed there, a search for the old key would return the new row: a wrong answer with no error. So cleanup first removes every index entry for a dead row version, in every index on the table, and only then frees its slot. The log keeps the same order, so a crash between the two steps leaves a slot that is still taken, never an entry that points to the wrong row.
+
 The 24-byte header holds a checksum, the page's own number, the log position of its last change, the number of slots, where the rows start and how many bytes removed rows left behind. The page number catches a good page written to the wrong place, which a checksum alone would not.
 
 **Why the header has a log position before there is a log.** It takes 8 bytes, and adding it later would change every file. Two rules below need it. Before writing a page to the data file, the engine must know how far the log has to be flushed. And it must know whether a page has already been copied to the log since the last checkpoint, even if the page has left memory and been read again. Both questions are answered by the position of the page's last change. Until the log exists, the field is zero.
