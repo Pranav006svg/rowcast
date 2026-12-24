@@ -8,6 +8,10 @@ import rowcast.experiment.pool.Policies.Policy;
 import rowcast.experiment.pool.Policies.Split;
 import rowcast.experiment.pool.Workloads.Kind;
 import rowcast.experiment.pool.Workloads.Requests;
+import rowcast.storage.BufferPool;
+import rowcast.storage.MemoryStorage;
+import rowcast.trace.Trace;
+import rowcast.trace.TraceEvent;
 
 /** Prints how many pages each policy reads from storage for the same requests. */
 public final class CompareEviction {
@@ -33,6 +37,50 @@ public final class CompareEviction {
         waits.put("1/4 of trial", frames -> new Split(frames, Math.max(1, frames * 3 / 32)));
         waits.put("1/2 of trial", frames -> new Split(frames, Math.max(1, frames * 3 / 16)));
         table(waits, TUNING_SEEDS, false);
+
+        System.out.println();
+        checkEngine();
+    }
+
+    /** The engine has its own code for the chosen policy. It must behave like the simulation. */
+    private static void checkEngine() {
+        long compared = 0;
+        for (Kind kind : Kind.values()) {
+            Requests requests = Workloads.make(kind, SEEDS[0]);
+            for (int frames : FRAMES) {
+                boolean[] simulated = run(f -> new Split(f, 1), frames, requests);
+                if (!Arrays.equals(simulated, runEngine(frames, requests))) {
+                    throw new IllegalStateException(kind + ", " + frames + " frames: not the same");
+                }
+                compared += simulated.length;
+            }
+        }
+        System.out.printf(
+                "The engine's buffer pool gave the same hit or miss as Split for all %,d requests"
+                        + " compared%n",
+                compared);
+    }
+
+    private static boolean[] runEngine(int frames, Requests requests) {
+        var storage = new MemoryStorage();
+        var setup = new BufferPool(storage, 1, Trace.OFF);
+        for (int i = 0; i < Workloads.PAGES; i++) setup.allocate().close();
+        setup.flush();
+
+        var hits = new boolean[requests.pages().length];
+        var last = new TraceEvent[1];
+        var trace =
+                Trace.to(event -> {
+                    if (event instanceof TraceEvent.PoolHit) last[0] = event;
+                    if (event instanceof TraceEvent.PoolMiss) last[0] = event;
+                });
+        try (var pool = new BufferPool(storage, frames, trace)) {
+            for (int i = 0; i < hits.length; i++) {
+                pool.pin(requests.pages()[i]).close();
+                hits[i] = last[0] instanceof TraceEvent.PoolHit;
+            }
+        }
+        return hits;
     }
 
     private static void table(
