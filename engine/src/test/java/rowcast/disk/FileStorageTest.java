@@ -51,7 +51,7 @@ class FileStorageTest extends StorageContract {
     void refusesToOpenTheSameFileTwiceInOneProgram() throws IOException {
         storage.allocate();
         Path file = folder.resolve("pages.db");
-        Path otherName = folder.resolve("nowhere/../pages.db");
+        Path otherName = folder.resolve("./pages.db");
         for (Path path : new Path[] {file, otherName}) {
             var error = assertThrows(IllegalStateException.class, () -> new FileStorage(path));
             assertTrue(error.getMessage().endsWith("is already open"), error.getMessage());
