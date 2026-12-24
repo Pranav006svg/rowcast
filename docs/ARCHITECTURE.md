@@ -69,6 +69,20 @@ The 24-byte header holds a checksum, the page's own number, the log position of 
 
 **No row larger than a page.** A row of more than 4,068 bytes is refused. MySQL moves long values to overflow pages; Rowcast does not.
 
+## The buffer pool
+
+A fixed number of frames, each holding one page. All other code asks the pool for pages; nothing else can read or write one.
+
+**Pinned while in use.** Asking for a page pins it, and a pinned page cannot leave. The caller gets a handle that Java releases by itself at the end of a `try` block, also after an error. A forgotten handle is named by the next flush or close. If every page is pinned, the request fails with an error that lists them. A table scan copies the rows of a page and releases it before anyone sees them, so a slow reader holds nothing.
+
+**Changed pages wait.** A changed page is marked and stays in memory. It is written when it is evicted, on flush, or on close. Code that changes a page and forgets to mark it is caught, because a page that claims to be unchanged must still have its old checksum.
+
+**Which page leaves.** A page that has just been loaded is on trial, and pages on trial leave first. If it is asked for again after another page was loaded, it moves to the main list. A scan wants each page only once, so scanned pages push out each other and not the popular ones. MySQL does this with a waiting time of one second; counting loads needs no clock and repeats exactly. [Compared with LRU and clock](../bench/results/2026-12-24-eviction.md), it needed the fewest reads when scans and lookups were mixed. It gives up a little when popular rows keep changing.
+
+**Ready for the log.** Changed pages reach storage through one method, `writeBack`. When the log exists, it is flushed there first. **Until then, a crash loses every change since the last flush**, including changes the caller was told had worked, and can leave some changed pages saved and others not.
+
+**One program at a time.** Two programs with their own pools would overwrite each other's changes, so the file is locked while it is open. The operating system drops the lock when a program ends, even if it was killed.
+
 ## Recovery after a crash
 
 Two files matter: the data file, made of pages, and the log. Every log record carries a checksum.
