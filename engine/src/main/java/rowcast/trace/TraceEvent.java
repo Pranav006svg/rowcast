@@ -6,6 +6,27 @@ public sealed interface TraceEvent {
 
     record PageWrite(int page) implements TraceEvent {}
 
+    /** The page was already in this frame of the buffer pool, so storage was not touched. */
+    record PoolHit(int page, int frame) implements TraceEvent {}
+
+    /** The page was not in memory. It will be read into this frame. */
+    record PoolMiss(int page, int frame) implements TraceEvent {}
+
+    /** An empty page was added to storage and put in this frame, so there was nothing to read. */
+    record PoolNew(int page, int frame) implements TraceEvent {}
+
+    /** The page left memory to make room. If it had changes, they were written back before this. */
+    record PoolEvict(int page, int frame) implements TraceEvent {}
+
+    /** A changed page is about to be written to storage. */
+    record PoolWriteBack(int page, int frame, Reason reason) implements TraceEvent {
+        public enum Reason {
+            EVICTION,
+            FLUSH,
+            CLOSE
+        }
+    }
+
     /** A new row version of this many bytes was stored by this transaction. */
     record RowInsert(int page, int slot, int bytes, long transaction) implements TraceEvent {}
 

@@ -53,6 +53,11 @@ public final class Page {
         buffer.putInt(CHECKSUM, checksum());
     }
 
+    /** False if the bytes changed since the checksum was last stamped. */
+    boolean checksumMatches() {
+        return buffer.getInt(CHECKSUM) == checksum();
+    }
+
     void verify(int expectedNumber) {
         int stored = buffer.getInt(CHECKSUM);
         int actual = checksum();

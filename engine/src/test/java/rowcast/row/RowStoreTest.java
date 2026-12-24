@@ -20,15 +20,16 @@ import java.util.Random;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import rowcast.disk.FileStorage;
+import rowcast.storage.BufferPool;
 import rowcast.storage.DamagedPageException;
 import rowcast.storage.MemoryStorage;
-import rowcast.storage.Pager;
 import rowcast.storage.RowTooLargeException;
 import rowcast.storage.Storage;
 import rowcast.trace.Trace;
 import rowcast.trace.TraceEvent;
-import rowcast.trace.TraceEvent.PageRead;
 import rowcast.trace.TraceEvent.PageWrite;
+import rowcast.trace.TraceEvent.PoolHit;
+import rowcast.trace.TraceEvent.PoolNew;
 import rowcast.trace.TraceEvent.RowDelete;
 import rowcast.trace.TraceEvent.RowInsert;
 
@@ -37,8 +38,12 @@ class RowStoreTest {
 
     @TempDir Path folder;
 
-    private static RowStore rowsIn(Storage storage) {
-        return new RowStore(new Pager(storage, Trace.OFF), Trace.OFF);
+    private static BufferPool poolOf(int frames, Storage storage) {
+        return new BufferPool(storage, frames, Trace.OFF);
+    }
+
+    private static RowStore rowsIn(BufferPool pool) {
+        return new RowStore(pool, Trace.OFF);
     }
 
     private static List<Value> twoValues(int id, String city) {
@@ -75,8 +80,8 @@ class RowStoreTest {
         Path file = folder.resolve("rows.db");
         Map<RowAddress, Row> expected = new LinkedHashMap<>();
 
-        try (var storage = new FileStorage(file)) {
-            var rows = rowsIn(storage);
+        try (var pool = poolOf(10, new FileStorage(file))) {
+            var rows = rowsIn(pool);
             for (int i = 1; i <= 10_000; i++) {
                 List<Value> values = new ArrayList<>();
                 for (int n = random.nextInt(9); n > 0; n--) values.add(randomValue(random));
@@ -91,9 +96,9 @@ class RowStoreTest {
             }
         }
 
-        try (var storage = new FileStorage(file)) {
-            assertTrue(storage.pageCount() > 100, "too few pages to mean anything");
-            var rows = rowsIn(storage);
+        try (var pool = poolOf(10, new FileStorage(file))) {
+            assertTrue(pool.pageCount() >= 100, "the table must be ten times larger than the pool");
+            var rows = rowsIn(pool);
             expected.forEach((address, row) -> assertEquals(row, rows.read(address)));
             Map<RowAddress, Row> found = new LinkedHashMap<>();
             rows.forEach(found::put);
@@ -101,12 +106,111 @@ class RowStoreTest {
         }
     }
 
+    /**
+     * Random work on a pool of 3 pages must give the same answers as a simple map, also after
+     * flushing, closing and reopening. After every step, no page may be left pinned.
+     */
+    @Test
+    void aTinyPoolMatchesASimpleModel() {
+        var random = new Random(SEED);
+        Path file = folder.resolve("model.db");
+        Map<RowAddress, Row> model = new LinkedHashMap<>();
+        List<RowAddress> addresses = new ArrayList<>();
+        int pages = 0;
+
+        for (int session = 1; session <= 10; session++) {
+            try (var pool = poolOf(3, new FileStorage(file))) {
+                var rows = rowsIn(pool);
+                assertEquals(model, everyRowIn(rows));
+                for (int step = 0; step < 3_000; step++) {
+                    int action = random.nextInt(100);
+                    if (addresses.isEmpty() || action < 40) {
+                        List<Value> values = new ArrayList<>();
+                        for (int n = random.nextInt(9); n > 0; n--) values.add(randomValue(random));
+                        var address = rows.insert(session, values);
+                        assertEquals(null, model.put(address, new Row(session, 0, values)));
+                        addresses.add(address);
+                    } else if (action < 99) {
+                        var address = addresses.get(random.nextInt(addresses.size()));
+                        Row row = model.get(address);
+                        if (action < 85) {
+                            assertEquals(row, rows.read(address));
+                        } else if (row.deletedBy() == 0) {
+                            rows.delete(session, address);
+                            model.put(address, new Row(row.createdBy(), session, row.values()));
+                        } else {
+                            assertThrows(
+                                    IllegalStateException.class, () -> rows.delete(99, address));
+                        }
+                    } else {
+                        pool.flush();
+                    }
+                    assertEquals(List.of(), pool.pinnedPages());
+                }
+                assertEquals(model, everyRowIn(rows));
+                pages = pool.pageCount();
+            }
+        }
+        assertTrue(pages >= 30, "the table must be ten times larger than the pool: " + pages);
+    }
+
+    private static Map<RowAddress, Row> everyRowIn(RowStore rows) {
+        Map<RowAddress, Row> found = new LinkedHashMap<>();
+        rows.forEach(found::put);
+        return found;
+    }
+
+    /** Failing is when a page is most easily forgotten, so every way to fail is tried here. */
+    @Test
+    void noPageStaysPinnedWhenAnOperationFails() {
+        var storage = new MemoryStorage();
+        try (var pool = poolOf(2, storage)) {
+            var rows = rowsIn(pool);
+            var address = rows.insert(1, twoValues(1, "Chennai"));
+            while (pool.pageCount() < 4) rows.insert(1, twoValues(2, "Madurai"));
+            rows.delete(2, address);
+            pool.flush();
+            storage.write(1, new byte[Storage.PAGE_SIZE]); // Damages page 1.
+
+            var noSlot = new RowAddress(0, 999);
+            List<Runnable> failures =
+                    List.of(
+                            () -> rows.insert(1, twoValues(1, "x".repeat(5000))),
+                            () -> rows.insert(0, twoValues(1, "Chennai")),
+                            () -> rows.read(noSlot),
+                            () -> rows.read(new RowAddress(9, 0)),
+                            () -> rows.read(new RowAddress(1, 0)),
+                            () -> rows.delete(3, noSlot),
+                            () -> rows.delete(3, address),
+                            () -> rows.forEach((at, row) -> {}),
+                            () ->
+                                    rows.forEach((at, row) -> {
+                                        throw new IllegalStateException("visitor gave up");
+                                    }));
+            for (int i = 0; i < failures.size(); i++) {
+                Runnable failure = failures.get(i);
+                assertThrows(RuntimeException.class, failure::run, "case " + i);
+                assertEquals(List.of(), pool.pinnedPages(), "case " + i);
+            }
+        }
+    }
+
+    @Test
+    void aVisitorMayUseTheStoreEvenIfThePoolHasOnePage() {
+        try (var pool = poolOf(1, new MemoryStorage())) {
+            var rows = rowsIn(pool);
+            while (pool.pageCount() < 3) rows.insert(1, twoValues(1, "Chennai"));
+            rows.forEach((address, row) -> rows.delete(2, address));
+            rows.forEach((address, row) -> assertEquals(2, row.deletedBy()));
+        }
+    }
+
     @Test
     void oneChangedByteInTheFileIsCaught() throws Exception {
         Path file = folder.resolve("damaged.db");
         RowAddress first, last;
-        try (var storage = new FileStorage(file)) {
-            var rows = rowsIn(storage);
+        try (var pool = poolOf(2, new FileStorage(file))) {
+            var rows = rowsIn(pool);
             first = rows.insert(1, twoValues(1, "Chennai"));
             do last = rows.insert(1, twoValues(2, "Madurai"));
             while (last.page() == 0);
@@ -116,8 +220,8 @@ class RowStoreTest {
         bytes[at] = 'K';
         Files.write(file, bytes);
 
-        try (var storage = new FileStorage(file)) {
-            var rows = rowsIn(storage);
+        try (var pool = poolOf(2, new FileStorage(file))) {
+            var rows = rowsIn(pool);
             var error = assertThrows(DamagedPageException.class, () -> rows.read(first));
             assertTrue(error.getMessage().startsWith("page 0 is damaged"), error.getMessage());
             assertEquals(twoValues(2, "Madurai"), rows.read(last).values()); // Page 1 is fine.
@@ -126,7 +230,7 @@ class RowStoreTest {
 
     @Test
     void deletingMarksTheRowAndKeepsItsValues() {
-        var rows = rowsIn(new MemoryStorage());
+        var rows = rowsIn(poolOf(1, new MemoryStorage()));
         var address = rows.insert(5, twoValues(1, "Chennai"));
         rows.delete(6, address);
         assertEquals(new Row(5, 6, twoValues(1, "Chennai")), rows.read(address));
@@ -137,7 +241,7 @@ class RowStoreTest {
     @Test
     void aRowThatIsTooBigChangesNothing() {
         var storage = new MemoryStorage();
-        var rows = rowsIn(storage);
+        var rows = rowsIn(poolOf(1, storage));
         assertThrows(
                 RowTooLargeException.class, () -> rows.insert(1, twoValues(1, "x".repeat(5000))));
         assertEquals(0, storage.pageCount());
@@ -147,16 +251,15 @@ class RowStoreTest {
     void everyStepIsTracedInOrder() {
         List<TraceEvent> events = new ArrayList<>();
         var trace = Trace.to(events::add);
-        var rows = new RowStore(new Pager(new MemoryStorage(), trace), trace);
+        var rows = new RowStore(new BufferPool(new MemoryStorage(), 1, trace), trace);
         var address = rows.insert(5, twoValues(1, "Chennai"));
         rows.delete(6, address);
         assertEquals(
                 List.of(
-                        new PageWrite(0), // The new, empty page.
-                        new PageWrite(0),
+                        new PoolNew(0, 0),
+                        new PageWrite(0), // The new, empty page. The row is only in memory.
                         new RowInsert(0, 0, 37, 5),
-                        new PageRead(0),
-                        new PageWrite(0),
+                        new PoolHit(0, 0),
                         new RowDelete(0, 0, 6)),
                 events);
     }
@@ -165,7 +268,8 @@ class RowStoreTest {
     @Test
     void theFileFormatHasNotChanged() {
         var storage = new MemoryStorage();
-        var rows = rowsIn(storage);
+        var pool = poolOf(1, storage);
+        var rows = rowsIn(pool);
         rows.insert(
                 5,
                 List.of(
@@ -180,6 +284,7 @@ class RowStoreTest {
                         new Value.Bool(true),
                         new Value.Date(LocalDate.of(2026, 12, 23))));
         rows.delete(6, new RowAddress(0, 1));
+        pool.flush();
         byte[] page = new byte[Storage.PAGE_SIZE];
         storage.read(0, page);
 

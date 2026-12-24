@@ -11,10 +11,10 @@ import rowcast.row.Row;
 import rowcast.row.RowAddress;
 import rowcast.row.RowStore;
 import rowcast.row.Value;
+import rowcast.storage.BufferPool;
 import rowcast.storage.DamagedPageException;
 import rowcast.storage.MemoryStorage;
 import rowcast.storage.Page;
-import rowcast.storage.Pager;
 import rowcast.storage.RowTooLargeException;
 import rowcast.storage.Storage;
 import rowcast.trace.Trace;
@@ -23,15 +23,17 @@ import rowcast.trace.TraceEvent;
 /** Runs the real page and row code, not a copy of it, so both platforms can be compared. */
 final class EngineCheck {
     private static final int ROWS = 5_000;
+    private static final int FRAMES = 8; // Far fewer than the table has, so pages keep leaving.
 
     private EngineCheck() {}
 
     static List<String> results() {
         var out = new ArrayList<String>();
-        var events = new int[4];
+        var events = new int[9];
         var trace = Trace.to(event -> events[kind(event)]++);
         var storage = new MemoryStorage();
-        var rows = new RowStore(new Pager(storage, trace), trace);
+        var pool = new BufferPool(storage, FRAMES, trace);
+        var rows = new RowStore(pool, trace);
 
         var addresses = new ArrayList<RowAddress>();
         var expected = new ArrayList<Row>();
@@ -52,13 +54,16 @@ final class EngineCheck {
             if (rows.read(addresses.get(i)).equals(expected.get(i))) same++;
         }
         out.add("engine rows read back " + same + " of " + ROWS);
+        pool.flush();
         out.add("engine pages " + storage.pageCount() + " bytes " + checksum(storage));
         out.add("engine last row " + rows.read(addresses.getLast()));
-        out.add("engine reads, writes, inserts, deletes " + Arrays.toString(events));
+        out.add("engine reads, writes, inserts, deletes " + counts(events, 0, 4));
+        out.add("engine pool hits, misses, new, evicted, saved " + counts(events, 4, 9));
+        out.add("engine pages left pinned " + pool.pinnedPages());
         out.add("engine moved rows " + movedRows());
         out.add("engine too big: " + tooBig(rows));
         out.add("engine half a character: " + halfACharacter(rows));
-        out.add("engine damage: " + damage(storage, rows));
+        out.add("engine damage: " + damage(storage));
         return out;
     }
 
@@ -78,7 +83,16 @@ final class EngineCheck {
             case TraceEvent.PageWrite write -> 1;
             case TraceEvent.RowInsert insert -> 2;
             case TraceEvent.RowDelete delete -> 3;
+            case TraceEvent.PoolHit hit -> 4;
+            case TraceEvent.PoolMiss miss -> 5;
+            case TraceEvent.PoolNew added -> 6;
+            case TraceEvent.PoolEvict evict -> 7;
+            case TraceEvent.PoolWriteBack save -> 8;
         };
+    }
+
+    private static String counts(int[] events, int from, int to) {
+        return Arrays.toString(Arrays.copyOfRange(events, from, to));
     }
 
     private static String checksum(Storage storage) {
@@ -93,20 +107,23 @@ final class EngineCheck {
 
     /** Fills a page, removes every second row, and adds one that only fits after a clean-up. */
     private static String movedRows() {
-        var page = new Page();
-        new Pager(new MemoryStorage(), Trace.OFF).allocate(page);
-        for (byte i = 0; i < 40; i++) {
-            byte[] row = new byte[96];
-            Arrays.fill(row, i);
-            page.insert(row);
+        try (var pool = new BufferPool(new MemoryStorage(), 1, Trace.OFF);
+                var pinned = pool.allocate()) {
+            Page page = pinned.page();
+            pinned.markDirty();
+            for (byte i = 0; i < 40; i++) {
+                byte[] row = new byte[96];
+                Arrays.fill(row, i);
+                page.insert(row);
+            }
+            for (int slot = 0; slot < 40; slot += 2) page.remove(slot);
+            int slot = page.insert(new byte[1500]);
+            int kept = 0;
+            for (int i = 1; i < 40; i += 2) {
+                if (page.row(i).get(0) == i && page.row(i).get(95) == i) kept++;
+            }
+            return "slot " + slot + ", kept " + kept + ", free " + page.freeSpace();
         }
-        for (int slot = 0; slot < 40; slot += 2) page.remove(slot);
-        int slot = page.insert(new byte[1500]);
-        int kept = 0;
-        for (int i = 1; i < 40; i += 2) {
-            if (page.row(i).get(0) == i && page.row(i).get(95) == i) kept++;
-        }
-        return "slot " + slot + ", kept " + kept + ", free " + page.freeSpace();
     }
 
     private static String tooBig(RowStore rows) {
@@ -130,11 +147,13 @@ final class EngineCheck {
         return "refused " + refused + " of 3";
     }
 
-    private static String damage(Storage storage, RowStore rows) {
+    private static String damage(Storage storage) {
         byte[] page = new byte[Storage.PAGE_SIZE];
         storage.read(2, page);
         page[4000] ^= 1;
         storage.write(2, page);
+        // A new pool, because the one above may still hold the good page.
+        var rows = new RowStore(new BufferPool(storage, FRAMES, Trace.OFF), Trace.OFF);
         try {
             rows.read(new RowAddress(2, 0));
             return "missed";
