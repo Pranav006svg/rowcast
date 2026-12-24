@@ -59,7 +59,7 @@ It helps little when rows are wanted at random or the whole table is scanned, an
 
 ## Credits
 
-The buffer pool's two lists follow the idea in [MySQL's buffer pool](https://dev.mysql.com/doc/refman/8.4/en/innodb-buffer-pool.html). The code is my own.
+The buffer pool's two lists follow the idea in [MySQL's buffer pool](https://dev.mysql.com/doc/refman/8.4/en/innodb-buffer-pool.html). No code was copied.
 
 [TeaVM](https://teavm.org) compiles the Java code for the browser.
 
