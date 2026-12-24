@@ -5,8 +5,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import rowcast.storage.Storage;
 
 /**
@@ -14,30 +18,65 @@ import rowcast.storage.Storage;
  * the engine that touches files, so everything else also runs in a browser.
  */
 public final class FileStorage implements Storage {
+    // On Linux, closing any channel to a file drops every lock this program holds on it. So a
+    // second
+    // open in the same program must be refused before it gets a channel that it would then close.
+    private static final Set<Path> OPEN = ConcurrentHashMap.newKeySet();
+
     private final Path path;
+    private final Path realPath;
     private final FileChannel channel;
     private int pageCount;
 
-    /** Opens the file, creating an empty one if there is none. */
+    /**
+     * Opens the file, creating an empty one if there is none, and locks it until it is closed. Two
+     * programs with their own pages in memory would overwrite each other's changes. The operating
+     * system drops the lock when a program ends, even if it was killed.
+     */
     public FileStorage(Path path) {
         this.path = path;
         try {
-            channel =
-                    FileChannel.open(
-                            path,
-                            StandardOpenOption.CREATE,
-                            StandardOpenOption.READ,
-                            StandardOpenOption.WRITE);
-            long size = channel.size();
-            if (size % PAGE_SIZE != 0) {
-                channel.close();
-                throw new IllegalStateException(
-                        path + " is " + size + " bytes, which is not a whole number of pages");
+            if (Files.notExists(path)) createEmpty(path);
+            realPath = path.toRealPath();
+            if (!OPEN.add(realPath)) throw alreadyOpen();
+            try {
+                channel = openLocked();
+            } catch (IOException | RuntimeException e) {
+                OPEN.remove(realPath);
+                throw e;
             }
-            pageCount = Math.toIntExact(size / PAGE_SIZE);
+            pageCount = Math.toIntExact(channel.size() / PAGE_SIZE);
         } catch (IOException e) {
             throw failed("open", e);
         }
+    }
+
+    private static void createEmpty(Path path) throws IOException {
+        try {
+            Files.createFile(path);
+        } catch (FileAlreadyExistsException e) {
+            // Another program was quicker. The lock decides who may use it.
+        }
+    }
+
+    private FileChannel openLocked() throws IOException {
+        var opened = FileChannel.open(realPath, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        try {
+            if (opened.tryLock() == null) throw alreadyOpen();
+            long size = opened.size();
+            if (size % PAGE_SIZE != 0) {
+                throw new IllegalStateException(
+                        path + " is " + size + " bytes, which is not a whole number of pages");
+            }
+            return opened;
+        } catch (IOException | RuntimeException e) {
+            opened.close();
+            throw e;
+        }
+    }
+
+    private IllegalStateException alreadyOpen() {
+        return new IllegalStateException(path + " is already open");
     }
 
     @Override
@@ -109,6 +148,8 @@ public final class FileStorage implements Storage {
             channel.force(true);
         } catch (IOException e) {
             throw failed("close", e);
+        } finally {
+            OPEN.remove(realPath);
         }
     }
 
