@@ -13,5 +13,8 @@ dependencies {
 
 tasks.test {
     useJUnitPlatform()
+    // Tests share nothing, so they run side by side. The million tree operations take the longest.
+    systemProperty("junit.jupiter.execution.parallel.enabled", "true")
+    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
     testLogging { events("passed", "skipped", "failed") }
 }

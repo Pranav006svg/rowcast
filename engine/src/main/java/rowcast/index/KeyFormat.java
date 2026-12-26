@@ -136,6 +136,8 @@ final class KeyFormat {
         }
         var number = new BigDecimal(new BigInteger(digits.toString()), digits.length() - exponent);
         if (sign == NEGATIVE) number = number.negate();
-        return number.stripTrailingZeros().toPlainString();
+        number = number.stripTrailingZeros();
+        // Written out in full, 1E+30000 would be thirty thousand digits.
+        return Math.abs((long) exponent) > 30 ? number.toString() : number.toPlainString();
     }
 }

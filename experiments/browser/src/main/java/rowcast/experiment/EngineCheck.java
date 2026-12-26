@@ -92,6 +92,7 @@ final class EngineCheck {
             case TraceEvent.PoolWriteBack save -> 8;
             case TraceEvent.PageTaken taken -> 9;
             case TraceEvent.PageFreed freed -> 10;
+            default -> throw new IllegalStateException("no tree here: " + event);
         };
     }
 

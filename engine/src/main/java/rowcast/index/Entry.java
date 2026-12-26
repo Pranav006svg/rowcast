@@ -56,6 +56,16 @@ final class Entry {
         return new RowAddress(in.getInt(at), in.getShort(at + 4));
     }
 
+    /**
+     * What to store above two neighbouring leaves: higher than the last entry on the left and not
+     * higher than the first on the right. If their keys differ, the row's address is left out, so
+     * that a search for the key on the right does not have to look into the left leaf first.
+     */
+    static byte[] between(byte[] left, byte[] right) {
+        byte[] key = key(right);
+        return Arrays.equals(key(left), key) ? right : of(key, FIRST);
+    }
+
     /** Compares two entries without child numbers: by key, then by address. */
     static int compare(byte[] a, byte[] b) {
         return compare(ByteBuffer.wrap(a), a.length, b);

@@ -1,5 +1,7 @@
 package rowcast.trace;
 
+import java.util.List;
+
 /** One thing the engine did. The website draws these, so they only ever describe real work. */
 public sealed interface TraceEvent {
     record PageRead(int page) implements TraceEvent {}
@@ -38,4 +40,40 @@ public sealed interface TraceEvent {
 
     /** The row was marked as deleted by this transaction. Its bytes are still in the page. */
     record RowDelete(int page, int slot, long transaction) implements TraceEvent {}
+
+    // Events of a B+ tree. "tree" is the number of its root page. Level 0 is the leaves.
+
+    /** A search came to this node. */
+    record TreeVisit(int tree, int page, int level) implements TraceEvent {}
+
+    /** A key was put into a leaf that had room, at this position. */
+    record TreeInsert(int tree, int page, int position, String key) implements TraceEvent {}
+
+    /** A key was taken out of a leaf. */
+    record TreeDelete(int tree, int page, int position, String key) implements TraceEvent {}
+
+    /**
+     * A node was too full and becomes two. Usually the left one keeps the page. The root keeps its
+     * page number by becoming the parent of two new pages, so then the left one is new as well.
+     */
+    record TreeSplit(int tree, int page, int left, int right, String separator)
+            implements TraceEvent {}
+
+    /** A node was too empty and gets this many keys from its neighbour, which stays full enough. */
+    record TreeBorrow(int tree, int from, int to, int keys, String separator)
+            implements TraceEvent {}
+
+    /** A node and its neighbour fit into one page. The other page is freed. */
+    record TreeMerge(int tree, int kept, int freed) implements TraceEvent {}
+
+    /** The root had only one child left and took over its contents, so the tree is less high. */
+    record TreeShrink(int tree, int freed, int level) implements TraceEvent {}
+
+    /**
+     * The whole contents of a node after it was rewritten. There is one more child than keys, or no
+     * children in a leaf. Next is the leaf to the right, or 0.
+     */
+    record TreeNode(
+            int tree, int page, int level, List<String> keys, List<Integer> children, int next)
+            implements TraceEvent {}
 }
