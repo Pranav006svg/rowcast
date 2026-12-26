@@ -1,6 +1,7 @@
 package rowcast.row;
 
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.Objects;
 
@@ -22,6 +23,27 @@ public sealed interface Value {
     record Text(String value) implements Value {
         public Text {
             Objects.requireNonNull(value);
+        }
+
+        /**
+         * The text as UTF-8. Java keeps characters such as emoji as two halves. A half on its own
+         * has no UTF-8 form, and getBytes would quietly store a question mark. Checked by hand
+         * because the library's own check does not work in the browser build.
+         */
+        public byte[] utf8() {
+            for (int i = 0; i < value.length(); i++) {
+                char c = value.charAt(i);
+                if (!Character.isSurrogate(c)) continue;
+                boolean whole =
+                        Character.isHighSurrogate(c)
+                                && i + 1 < value.length()
+                                && Character.isLowSurrogate(value.charAt(i + 1));
+                if (!whole) {
+                    throw new IllegalArgumentException("text contains half of a character");
+                }
+                i++;
+            }
+            return value.getBytes(StandardCharsets.UTF_8);
         }
     }
 

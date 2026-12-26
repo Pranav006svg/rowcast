@@ -59,7 +59,7 @@ final class RowFormat {
             case Value.Null() -> ByteBuffer.allocate(1).put(NULL);
             case Value.Int(long number) -> ByteBuffer.allocate(9).put(INT).putLong(number);
             case Value.Decimal(BigDecimal number) -> decimal(number);
-            case Value.Text(String text) -> text(text);
+            case Value.Text text -> text(text);
             case Value.Bool(boolean yes) ->
                     ByteBuffer.allocate(2).put(BOOL).put((byte) (yes ? 1 : 0));
             case Value.Date(LocalDate day) ->
@@ -80,31 +80,12 @@ final class RowFormat {
                 .put(digits);
     }
 
-    private static ByteBuffer text(String text) {
-        checkCharacters(text);
-        byte[] utf8 = text.getBytes(StandardCharsets.UTF_8);
+    private static ByteBuffer text(Value.Text text) {
+        byte[] utf8 = text.utf8();
         return ByteBuffer.allocate(3 + utf8.length)
                 .put(TEXT)
                 .putShort((short) utf8.length)
                 .put(utf8);
-    }
-
-    /**
-     * Java keeps characters such as emoji as two halves. A half on its own has no UTF-8 form, and
-     * getBytes would quietly store a question mark. Checked by hand because the library's own check
-     * does not work in the browser build.
-     */
-    private static void checkCharacters(String text) {
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (!Character.isSurrogate(c)) continue;
-            boolean whole =
-                    Character.isHighSurrogate(c)
-                            && i + 1 < text.length()
-                            && Character.isLowSurrogate(text.charAt(i + 1));
-            if (!whole) throw new IllegalArgumentException("text contains half of a character");
-            i++;
-        }
     }
 
     static Row decode(ByteBuffer in) {
