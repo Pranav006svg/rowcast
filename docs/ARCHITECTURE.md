@@ -38,7 +38,7 @@ Every layer emits trace events. The website is a player for those events.
 
 **Pages of 4 KB with slotted rows.** Rows can move inside a page without breaking references to them. [Details below](#inside-a-page).
 
-**B+ tree, not a hash index.** It supports ranges and sorted reads as well as single lookups.
+**B+ tree, not a hash index.** It supports ranges and sorted reads as well as single lookups. [Details below](#the-b-tree).
 
 **Write-ahead log.** A change reaches the log before its page reaches disk. After a crash, the engine replays the log. Nothing has to be undone: changes from a transaction that never committed are row versions that no query is allowed to see, and cleanup removes them later. [Details below](#recovery-after-a-crash).
 
@@ -53,7 +53,7 @@ Every layer emits trace events. The website is a player for those events.
 ## Inside a page
 
 ```
- byte 0        24                                                4096
+ byte 0        36                                                4096
  | header | slot 0 | slot 1 | ->    free space    <- | row 1 | row 0 |
 ```
 
@@ -61,13 +61,64 @@ The slot list grows forward and rows grow backward. A slot holds the start and l
 
 **A slot is reused only when nothing points to it.** An index entry holds a row's address. If a row were removed and its slot given to a new row while an old index entry still pointed there, a search for the old key would return the new row: a wrong answer with no error. So cleanup first removes every index entry for a dead row version, in every index on the table, and only then frees its slot. The log keeps the same order, so a crash between the two steps leaves a slot that is still taken, never an entry that points to the wrong row.
 
-The 24-byte header holds a checksum, the page's own number, the log position of its last change, the number of slots, where the rows start and how many bytes removed rows left behind. The page number catches a good page written to the wrong place, which a checksum alone would not.
+The 36-byte header holds a checksum, the page's own number, the log position of its last change, the number of slots, where the rows start, how many bytes removed rows left behind, and [who the page belongs to](#sharing-one-file). The page number catches a good page written to the wrong place, which a checksum alone would not.
 
 **Why the header has a log position before there is a log.** It takes 8 bytes, and adding it later would change every file. Two rules below need it. Before writing a page to the data file, the engine must know how far the log has to be flushed. And it must know whether a page has already been copied to the log since the last checkpoint, even if the page has left memory and been read again. Both questions are answered by the position of the page's last change. Until the log exists, the field is zero.
 
 **What a row costs.** Each row has 18 bytes of its own: the transaction that created it (8), the one that deleted it (8) and the number of values (2). Eight-byte transaction numbers never run out, so there is no wraparound to manage; four bytes would save space but need that work. Each value starts with one byte naming its type, so a row can be read without its table's definition. That costs more than MySQL's approach of one bit per nullable column.
 
-**No row larger than a page.** A row of more than 4,068 bytes is refused. MySQL moves long values to overflow pages; Rowcast does not.
+**No row larger than a page.** A row of more than 4,056 bytes is refused. MySQL moves long values to overflow pages; Rowcast does not.
+
+## Sharing one file
+
+Tables and indexes live in the same file, so each needs a way to know its own pages.
+
+```
+ page 0        page 1         page 2         page 3        page 4         page 5
+ file          table A        index on A     table A       free           free
+ free: 4       next: 3        (root)         next: none    next: 5        next: none
+               last: 3
+```
+
+**A table is a chain of pages.** Each page points to the next, and the first also names the last, where new rows go. **A tree is known by its root**, which never moves. So one page number is enough to find a table or an index again, and the catalog only has to store that number.
+
+**Every page names its type and its owner.** The owner is the first page of its table or the root of its tree. Asking for a page means saying what it should be, so a wrong page number is an error and not a wrong answer. It also means a file with a broken chain could still be sorted out page by page.
+
+**Free pages form a list** that starts in page 0. A new page is taken from there before the file grows. The file never shrinks.
+
+Not chosen:
+
+- *One file for each table and index*, as MySQL does by default. Ownership is free, but the log, the checkpoint and the browser version would all have to handle many files.
+- *A map of which page belongs to whom*, in pages of its own. A scan could then read ahead, and one damaged page would not hide the ones after it. It is more code and one more thing to keep correct in a crash.
+- *Only an owner in each page, without a chain.* Then a scan of a small table would have to read the whole file.
+
+The cost of the chain is that a scan learns the next page only after reading this one.
+
+## The B+ tree
+
+```
+                  [ 50 ]                      root
+             /            \
+        [ 30 ]            [ 70 90 ]           keys that show the way
+       /      \          /    |     \
+ [10 20] -> [30 40] -> [50 60] -> [70 80] -> [90 100]     leaves: key and row address
+```
+
+Only leaves hold rows' addresses, all leaves are equally deep, and each points to the next. A lookup reads one page per level. A range scan finds its first key and then follows the links.
+
+**The root keeps its page number.** When the root is full, its contents move into two new pages and the root becomes their parent. When only one child is left, that child's contents move back up. Nobody who stored the root's number has to be told.
+
+**Keys are compared as plain bytes.** Each value is turned into bytes that sort like the value: integers and dates with the sign bit flipped, decimals as exponent and digits without trailing zeros, so 1.5 and 1.50 are the same key. The tree does not need to know about types. Nulls come first. An integer and a decimal are different kinds and do not mix, so a searched value must first be converted to the column's type. Text sorts by character number.
+
+**Equal keys are ordered by row address.** Each entry is therefore unique, and one row can be removed without looking through all others with the same key.
+
+**Splits, borrowing and merging.** A full node is cut in the middle. A node that falls below a third takes entries from a neighbour, or merges with it if both fit in one page. A third and not a half, so that a node that has just been split is not merged again after a few deletes. Keys have different lengths, so "full" is counted in bytes. A key can take 650 bytes, so six of the longest fit in a node and a split always leaves two nodes that are full enough.
+
+**One page at a time.** Every step copies what it needs, lets the page go and asks for the next, so the tree works even in a pool of one page. This is possible because only one statement runs at a time. Databases that run many at once have to hold the pages on the way down.
+
+**A cursor survives changes.** `DELETE ... WHERE` removes entries while it scans. The cursor sees that the tree has changed and searches again for the place after the last entry it returned.
+
+**Known weakness.** Keys that only grow leave every leaf half empty, because the cut is always in the middle. [Measured](../bench/results/2026-12-26-b-plus-tree.md). **Until there is a log, a crash or a disk error in the middle of a split can break the tree.**
 
 ## The buffer pool
 
@@ -114,7 +165,7 @@ Three rules make this work:
 
 - **Log first.** A page goes to the data file only after the log records for its changes are flushed.
 - **A checkpoint counts only when it is finished.** Between two statements, the engine writes all changed pages, flushes the data file, and only then records the checkpoint. Until that moment the old checkpoint and its log are kept. The checkpoint's position is stored in two places, written in turn, so a torn write can spoil only the newer one.
-- **One record for one change.** A B+ tree split touches several pages and is logged as a single record. It is replayed completely or not at all, so a crash cannot leave half a split.
+- **One record for one change.** A B+ tree split touches several pages and is logged as a single record. It is replayed completely or not at all, so a crash cannot leave half a split. The record also covers the pages taken from or returned to the list of free pages.
 
 If a page fails its checksum and the log has no copy of it, the crash did not cause it. The engine reports the damaged page and does not guess.
 

@@ -4,7 +4,7 @@
 
 Rowcast is a SQL database being written from scratch in Java, with a small neural network that will help it choose faster query plans.
 
-**In progress.** It cannot run SQL yet. What works today is the bottom layer: rows are stored in 4 KB pages in a real file, a buffer pool keeps a fixed number of those pages in memory, and the rows come back the same after closing and reopening. There is no index or crash recovery yet.
+**In progress.** It cannot run SQL yet. What works today is the storage layer, used from Java code: rows are stored in 4 KB pages in a real file, a buffer pool keeps a fixed number of those pages in memory, and B+ tree indexes find rows by key without reading the whole table. There is no crash recovery yet.
 
 ## Why
 
@@ -26,14 +26,29 @@ The first runs the tests. The second compiles the engine code, and an earlier ex
 - [`Storage`](engine/src/main/java/rowcast/storage/Storage.java) is the only way the engine reads or writes pages. [`FileStorage`](engine/src/main/java/rowcast/disk/FileStorage.java) keeps them in a file and [`MemoryStorage`](engine/src/main/java/rowcast/storage/MemoryStorage.java) in memory, for the browser. Both pass the same tests. A file that is already open is refused, so two programs cannot overwrite each other.
 - [`BufferPool`](engine/src/main/java/rowcast/storage/BufferPool.java) keeps pages in memory. A page in use cannot leave, and a changed page is written when it leaves, on flush or on close. [`EvictionOrder`](engine/src/main/java/rowcast/storage/EvictionOrder.java) picks the page to give up, so that a table scan does not push out the popular ones.
 - [`Page`](engine/src/main/java/rowcast/storage/Page.java) lays out rows inside 4 KB. A row is found by page number and slot number, which stay the same when the row moves inside its page.
+- [`BPlusTree`](engine/src/main/java/rowcast/index/BPlusTree.java) is an index: look up a key, or walk through a range in order. Several rows may have the same key. [`KeyFormat`](engine/src/main/java/rowcast/index/KeyFormat.java) turns values into bytes that sort correctly, and [`TreeChecker`](engine/src/main/java/rowcast/index/TreeChecker.java) reads a whole tree and fails if it breaks a rule.
+- [`PageSpace`](engine/src/main/java/rowcast/storage/PageSpace.java) lets tables and indexes share one file. Every page names its type and its owner, and freed pages are used again.
 - [`Pager`](engine/src/main/java/rowcast/storage/Pager.java) gives each page a checksum when it is written and checks it when it is read. A changed byte is reported as a damaged page, not returned as data.
 - [`RowFormat`](engine/src/main/java/rowcast/row/RowFormat.java) turns integers, decimals, text, booleans, dates and nulls into bytes. Each row also stores which transaction created it and which deleted it. Transactions themselves do not exist yet.
-- [`Trace`](engine/src/main/java/rowcast/trace/Trace.java) reports page reads and writes, what the buffer pool does with each page, row inserts and row deletes as they happen.
+- [`Trace`](engine/src/main/java/rowcast/trace/Trace.java) reports page reads and writes, what the buffer pool does with each page, row changes, and every tree node that is visited, split or merged, as they happen.
 - [`experiments/browser`](experiments/browser) runs the engine code, and other database-shaped work, on the JVM and as WebAssembly, and compares the two. CI does this in Node; `browsers.mjs` does it in Chromium, Firefox and WebKit.
 - [`experiments/pool`](experiments/pool) compares ways to run the buffer pool and counts what it saves.
+- [`experiments/tree`](experiments/tree) counts what the index saves, breaks the tree on purpose to see if the tests notice, and draws a small tree step by step.
 - [The architecture](docs/ARCHITECTURE.md) describes the full design, most of which is not built yet.
 
 ## Results so far
+
+**The index.** Page reads to find one row by its key, with nothing in memory:
+
+| Rows | Through the index | Full scan |
+|---|---|---|
+| 1,000 | 3 | 18 |
+| 100,000 | 4 | 1,815 |
+| 1,000,000 | 4 | 18,482 |
+
+The index loses when many rows are wanted. Fetching 10% of a million rows in random order took 100,205 reads, 5.4 times a full scan. Inserting keys in order leaves the leaves only half full. [All counts and commands](bench/results/2026-12-26-b-plus-tree.md).
+
+**Is the tree correct?** A million random operations from a fixed seed gave the same answers as Java's sorted map, with 8 pages of memory and the file closed and reopened every 50,000 operations. 18 mistakes put into the tree on purpose were [all caught](bench/results/2026-12-26-b-plus-tree.md#do-the-tests-notice-a-broken-tree).
 
 **The buffer pool.** Page reads and writes for the same work on a table of 791 pages:
 
@@ -53,13 +68,18 @@ It helps little when rows are wanted at random or the whole table is scanned, an
 ## Limits today
 
 - A crash loses every change made since the last flush, because changed pages wait in memory and there is no log yet.
-- A row must fit in one page: at most 4,068 bytes, including 18 bytes of its own bookkeeping. A larger one is refused with an error.
-- Deleted rows are only marked. Their space is not reclaimed yet.
+- A crash can also break an index. A split changes several pages, and a crash can save some of them and not the others. The planned log will record a split as one change.
+- A row must fit in one page: at most 4,056 bytes, including 18 bytes of its own bookkeeping. A larger one is refused with an error.
+- An indexed value can take at most 650 bytes. A longer one is refused with an error.
+- Text sorts by character number, so `Z` comes before `a`, unlike MySQL's default.
+- Deleted rows are only marked. Their space is not reclaimed yet, and the file never gets smaller.
 - A checksum finds damage. It cannot repair it.
 
 ## Credits
 
 The buffer pool's two lists follow the idea in [MySQL's buffer pool](https://dev.mysql.com/doc/refman/8.4/en/innodb-buffer-pool.html). No code was copied.
+
+The tree follows the usual design as described in Douglas Comer, [The Ubiquitous B-Tree](https://doi.org/10.1145/356770.356776) (1979).
 
 [TeaVM](https://teavm.org) compiles the Java code for the browser.
 
