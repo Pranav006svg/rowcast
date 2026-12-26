@@ -23,18 +23,18 @@ import rowcast.disk.FileStorage;
 import rowcast.storage.BufferPool;
 import rowcast.storage.DamagedPageException;
 import rowcast.storage.MemoryStorage;
+import rowcast.storage.PageSpace;
 import rowcast.storage.RowTooLargeException;
 import rowcast.storage.Storage;
 import rowcast.trace.Trace;
 import rowcast.trace.TraceEvent;
-import rowcast.trace.TraceEvent.PageWrite;
 import rowcast.trace.TraceEvent.PoolHit;
-import rowcast.trace.TraceEvent.PoolNew;
 import rowcast.trace.TraceEvent.RowDelete;
 import rowcast.trace.TraceEvent.RowInsert;
 
 class RowStoreTest {
     private static final long SEED = 20261223;
+    private static final int TABLE = 1; // Page 0 belongs to the file.
 
     @TempDir Path folder;
 
@@ -42,8 +42,15 @@ class RowStoreTest {
         return new BufferPool(storage, frames, Trace.OFF);
     }
 
+    /** The table in this file, which is the only thing in it. Made if the file is new. */
     private static RowStore rowsIn(BufferPool pool) {
-        return new RowStore(pool, Trace.OFF);
+        return rowsIn(pool, Trace.OFF);
+    }
+
+    private static RowStore rowsIn(BufferPool pool, Trace trace) {
+        boolean isNew = pool.pageCount() == 0;
+        var space = new PageSpace(pool, trace);
+        return isNew ? RowStore.create(space, trace) : new RowStore(space, TABLE, trace);
     }
 
     private static List<Value> twoValues(int id, String city) {
@@ -167,19 +174,20 @@ class RowStoreTest {
         try (var pool = poolOf(2, storage)) {
             var rows = rowsIn(pool);
             var address = rows.insert(1, twoValues(1, "Chennai"));
-            while (pool.pageCount() < 4) rows.insert(1, twoValues(2, "Madurai"));
+            while (pool.pageCount() < 5) rows.insert(1, twoValues(2, "Madurai"));
             rows.delete(2, address);
             pool.flush();
-            storage.write(1, new byte[Storage.PAGE_SIZE]); // Damages page 1.
+            storage.write(2, new byte[Storage.PAGE_SIZE]); // Damages page 2.
 
-            var noSlot = new RowAddress(0, 999);
+            var noSlot = new RowAddress(TABLE, 999);
             List<Runnable> failures =
                     List.of(
                             () -> rows.insert(1, twoValues(1, "x".repeat(5000))),
                             () -> rows.insert(0, twoValues(1, "Chennai")),
                             () -> rows.read(noSlot),
                             () -> rows.read(new RowAddress(9, 0)),
-                            () -> rows.read(new RowAddress(1, 0)),
+                            () -> rows.read(new RowAddress(2, 0)),
+                            () -> rows.read(new RowAddress(0, 0)), // Not a page of this table.
                             () -> rows.delete(3, noSlot),
                             () -> rows.delete(3, address),
                             () -> rows.forEach((at, row) -> {}),
@@ -199,7 +207,7 @@ class RowStoreTest {
     void aVisitorMayUseTheStoreEvenIfThePoolHasOnePage() {
         try (var pool = poolOf(1, new MemoryStorage())) {
             var rows = rowsIn(pool);
-            while (pool.pageCount() < 3) rows.insert(1, twoValues(1, "Chennai"));
+            while (pool.pageCount() < 4) rows.insert(1, twoValues(1, "Chennai"));
             rows.forEach((address, row) -> rows.delete(2, address));
             rows.forEach((address, row) -> assertEquals(2, row.deletedBy()));
         }
@@ -211,20 +219,21 @@ class RowStoreTest {
         RowAddress first, last;
         try (var pool = poolOf(2, new FileStorage(file))) {
             var rows = rowsIn(pool);
-            first = rows.insert(1, twoValues(1, "Chennai"));
-            do last = rows.insert(1, twoValues(2, "Madurai"));
-            while (last.page() == 0);
+            first = rows.insert(1, twoValues(1, "Madurai"));
+            do last = rows.insert(1, twoValues(2, "Chennai"));
+            while (last.page() == TABLE);
         }
+        var damaged = last;
         byte[] bytes = Files.readAllBytes(file);
-        int at = new String(bytes, "ISO-8859-1").indexOf("Chennai");
+        int at = new String(bytes, "ISO-8859-1").lastIndexOf("Chennai");
         bytes[at] = 'K';
         Files.write(file, bytes);
 
         try (var pool = poolOf(2, new FileStorage(file))) {
             var rows = rowsIn(pool);
-            var error = assertThrows(DamagedPageException.class, () -> rows.read(first));
-            assertTrue(error.getMessage().startsWith("page 0 is damaged"), error.getMessage());
-            assertEquals(twoValues(2, "Madurai"), rows.read(last).values()); // Page 1 is fine.
+            var error = assertThrows(DamagedPageException.class, () -> rows.read(damaged));
+            assertTrue(error.getMessage().startsWith("page 2 is damaged"), error.getMessage());
+            assertEquals(twoValues(1, "Madurai"), rows.read(first).values()); // Page 1 is fine.
         }
     }
 
@@ -242,25 +251,27 @@ class RowStoreTest {
     void aRowThatIsTooBigChangesNothing() {
         var storage = new MemoryStorage();
         var rows = rowsIn(poolOf(1, storage));
+        int before = storage.pageCount();
         assertThrows(
                 RowTooLargeException.class, () -> rows.insert(1, twoValues(1, "x".repeat(5000))));
-        assertEquals(0, storage.pageCount());
+        assertEquals(before, storage.pageCount());
     }
 
     @Test
     void everyStepIsTracedInOrder() {
         List<TraceEvent> events = new ArrayList<>();
         var trace = Trace.to(events::add);
-        var rows = new RowStore(new BufferPool(new MemoryStorage(), 1, trace), trace);
+        var rows = rowsIn(new BufferPool(new MemoryStorage(), 2, trace), trace);
+        events.clear(); // Setting up the file and the table has a test of its own.
         var address = rows.insert(5, twoValues(1, "Chennai"));
         rows.delete(6, address);
         assertEquals(
                 List.of(
-                        new PoolNew(0, 0),
-                        new PageWrite(0), // The new, empty page. The row is only in memory.
-                        new RowInsert(0, 0, 37, 5),
-                        new PoolHit(0, 0),
-                        new RowDelete(0, 0, 6)),
+                        new PoolHit(TABLE, 1), // Which page is the last one?
+                        new PoolHit(TABLE, 1),
+                        new RowInsert(TABLE, 0, 37, 5),
+                        new PoolHit(TABLE, 1),
+                        new RowDelete(TABLE, 0, 6)),
                 events);
     }
 
@@ -283,16 +294,18 @@ class RowStoreTest {
                         Value.NULL,
                         new Value.Bool(true),
                         new Value.Date(LocalDate.of(2026, 12, 23))));
-        rows.delete(6, new RowAddress(0, 1));
+        rows.delete(6, new RowAddress(TABLE, 1));
         pool.flush();
         byte[] page = new byte[Storage.PAGE_SIZE];
-        storage.read(0, page);
+        storage.read(TABLE, page);
 
         String header =
-                "a4e79ef8" // checksum
-                        + "00000000" // page number 0
+                "b46b560a" // checksum
+                        + "00000001" // page number 1
                         + "0000000000000000" // log position
-                        + "0002 0fb1 0000 0000" // 2 slots, rows start at 4017, no gaps, unused
+                        + "0002 0fb1 0000" // 2 slots, rows start at 4017, no gaps
+                        + "02 00" // a page of rows, level 0
+                        + "00000001 00000000 00000001" // owner 1, no next page, last page 1
                         + "0fd4 002c" // slot 0: byte 4052, 44 bytes long
                         + "0fb1 0023"; // slot 1: byte 4017, 35 bytes long
         String secondRow =

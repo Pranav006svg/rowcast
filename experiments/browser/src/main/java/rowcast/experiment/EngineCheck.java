@@ -15,6 +15,7 @@ import rowcast.storage.BufferPool;
 import rowcast.storage.DamagedPageException;
 import rowcast.storage.MemoryStorage;
 import rowcast.storage.Page;
+import rowcast.storage.PageSpace;
 import rowcast.storage.RowTooLargeException;
 import rowcast.storage.Storage;
 import rowcast.trace.Trace;
@@ -29,11 +30,12 @@ final class EngineCheck {
 
     static List<String> results() {
         var out = new ArrayList<String>();
-        var events = new int[9];
+        var events = new int[11];
         var trace = Trace.to(event -> events[kind(event)]++);
         var storage = new MemoryStorage();
         var pool = new BufferPool(storage, FRAMES, trace);
-        var rows = new RowStore(pool, trace);
+        var space = new PageSpace(pool, trace);
+        var rows = RowStore.create(space, trace);
 
         var addresses = new ArrayList<RowAddress>();
         var expected = new ArrayList<Row>();
@@ -88,6 +90,8 @@ final class EngineCheck {
             case TraceEvent.PoolNew added -> 6;
             case TraceEvent.PoolEvict evict -> 7;
             case TraceEvent.PoolWriteBack save -> 8;
+            case TraceEvent.PageTaken taken -> 9;
+            case TraceEvent.PageFreed freed -> 10;
         };
     }
 
@@ -153,7 +157,8 @@ final class EngineCheck {
         page[4000] ^= 1;
         storage.write(2, page);
         // A new pool, because the one above may still hold the good page.
-        var rows = new RowStore(new BufferPool(storage, FRAMES, Trace.OFF), Trace.OFF);
+        var space = new PageSpace(new BufferPool(storage, FRAMES, Trace.OFF), Trace.OFF);
+        var rows = new RowStore(space, 1, Trace.OFF);
         try {
             rows.read(new RowAddress(2, 0));
             return "missed";

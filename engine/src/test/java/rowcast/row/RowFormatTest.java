@@ -86,7 +86,7 @@ class RowFormatTest {
                 assertThrows(
                         RowTooLargeException.class,
                         () -> survives(new Value.Text("x".repeat(room + 1))));
-        assertEquals("row needs 4069 bytes, but a page can hold at most 4068", error.getMessage());
+        assertEquals("row needs 4057 bytes, but a page can hold at most 4056", error.getMessage());
         // Longer than a two-byte length can hold.
         assertThrows(
                 RowTooLargeException.class, () -> survives(new Value.Text("x".repeat(70_000))));

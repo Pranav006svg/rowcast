@@ -8,6 +8,7 @@ import java.util.List;
 import rowcast.disk.FileStorage;
 import rowcast.row.RowStore;
 import rowcast.storage.BufferPool;
+import rowcast.storage.PageSpace;
 import rowcast.trace.Trace;
 
 /** Runs the work in {@link PoolWork} on a real file through pools of several sizes. */
@@ -27,7 +28,7 @@ public final class MeasurePool {
                     Files.delete(file);
                     var storage = new PoolWork.Counting(new FileStorage(file));
                     try (var pool = new BufferPool(storage, frames, Trace.OFF)) {
-                        var rows = new RowStore(pool, Trace.OFF);
+                        var rows = RowStore.create(new PageSpace(pool, Trace.OFF), Trace.OFF);
                         runs.add(PoolWork.run(storage, rows, pool::flush));
                         pages = pool.pageCount();
                     }

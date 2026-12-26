@@ -61,7 +61,10 @@ public final class BufferPool implements AutoCloseable {
         return admit(frame, pageId);
     }
 
-    /** Adds an empty page to storage and pins it. */
+    /**
+     * Adds an empty page to storage and pins it. Tables and trees get theirs from {@link
+     * PageSpace}, which looks for a free page first and records who owns it.
+     */
     public PinnedPage allocate() {
         checkOpen();
         Frame frame = chooseFrame("a new page");

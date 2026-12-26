@@ -16,22 +16,38 @@ import java.util.zip.CRC32;
  * byte 16  number of slots
  * byte 18  where the lowest row starts
  * byte 20  bytes left behind by removed rows
- * byte 22  unused, zero
- * byte 24  slots: start and length of each row, two bytes each; start 0 means an empty slot
+ * byte 22  what the page is for, see {@link PageType}
+ * byte 23  level: how far a tree node is above the leaves
+ * byte 24  owner: the first page of its table, or the root of its tree
+ * byte 28  next page: of the table, along the leaves of a tree, or in the list of free pages
+ * byte 32  link: the last page, in the first page of a table; the leftmost child, in a tree node
+ * byte 36  slots: start and length of each row, two bytes each; start 0 means an empty slot
  * </pre>
+ *
+ * <p>Page 0 describes the file and nothing points to it, so 0 in the last three means "none".
  */
 public final class Page {
     /** The largest row that fits in an empty page, next to its slot. */
     public static final int MAX_ROW = Storage.PAGE_SIZE - Page.HEADER - Page.SLOT;
 
-    private static final int HEADER = 24;
-    private static final int SLOT = 4;
+    /** Bytes for rows and their slots together. */
+    public static final int CAPACITY = Storage.PAGE_SIZE - Page.HEADER;
+
+    /** What a row costs besides its own bytes. */
+    public static final int SLOT = 4;
+
+    private static final int HEADER = 36;
 
     private static final int CHECKSUM = 0;
     private static final int NUMBER = 4;
     private static final int SLOT_COUNT = 16;
     private static final int ROWS_START = 18;
     private static final int LEFT_BEHIND = 20;
+    private static final int TYPE = 22;
+    private static final int LEVEL = 23;
+    private static final int OWNER = 24;
+    private static final int NEXT = 28;
+    private static final int LINK = 32;
 
     private final byte[] bytes = new byte[Storage.PAGE_SIZE];
     private final ByteBuffer buffer = ByteBuffer.wrap(bytes);
@@ -47,6 +63,16 @@ public final class Page {
         Arrays.fill(bytes, (byte) 0);
         buffer.putInt(NUMBER, number);
         buffer.putShort(ROWS_START, (short) Storage.PAGE_SIZE);
+    }
+
+    /** Empties the page and gives it a new purpose. It keeps its number and log position. */
+    void reuse(PageType type, int owner) {
+        clear();
+        buffer.put(TYPE, (byte) type.ordinal());
+        buffer.putInt(OWNER, owner);
+        setLevel(0);
+        setNext(0);
+        setLink(0);
     }
 
     void stampChecksum() {
@@ -85,6 +111,38 @@ public final class Page {
         return buffer.getInt(NUMBER);
     }
 
+    public PageType type() {
+        return PageType.of(buffer.get(TYPE));
+    }
+
+    public int owner() {
+        return buffer.getInt(OWNER);
+    }
+
+    public int level() {
+        return buffer.get(LEVEL);
+    }
+
+    public void setLevel(int level) {
+        buffer.put(LEVEL, (byte) level);
+    }
+
+    public int next() {
+        return buffer.getInt(NEXT);
+    }
+
+    public void setNext(int page) {
+        buffer.putInt(NEXT, page);
+    }
+
+    public int link() {
+        return buffer.getInt(LINK);
+    }
+
+    public void setLink(int page) {
+        buffer.putInt(LINK, page);
+    }
+
     /** Slots in use or empty. Slot numbers run from 0 to one less than this. */
     public int slotCount() {
         return buffer.getShort(SLOT_COUNT);
@@ -106,21 +164,64 @@ public final class Page {
 
     /** Stores a row and returns its slot, or -1 if this page does not have enough space left. */
     public int insert(byte[] row) {
-        if (row.length == 0) throw new IllegalArgumentException("a row cannot be empty");
-        if (row.length > MAX_ROW) throw new RowTooLargeException(row.length);
-
+        checkSize(row);
         int slot = firstEmptySlot();
         boolean newSlot = slot == slotCount();
-        int needed = row.length + (newSlot ? SLOT : 0);
-        if (needed > freeSpace()) return -1;
-        if (needed > gap()) closeGaps();
+        if (!makeRoom(row.length + (newSlot ? SLOT : 0))) return -1;
+        if (newSlot) buffer.putShort(SLOT_COUNT, (short) (slot + 1));
+        place(slot, row);
+        return slot;
+    }
 
+    /**
+     * Stores a row in this slot and moves the slots from there on up by one. For pages that keep
+     * their rows sorted, where nothing outside the page may remember a slot number. Returns false
+     * if there is not enough space.
+     */
+    public boolean insertAt(int slot, byte[] row) {
+        checkSize(row);
+        int count = slotCount();
+        if (slot < 0 || slot > count) throw new IllegalArgumentException("no place " + slot);
+        if (!makeRoom(row.length + SLOT)) return false;
+        int from = HEADER + SLOT * slot;
+        System.arraycopy(bytes, from, bytes, from + SLOT, SLOT * (count - slot));
+        buffer.putShort(SLOT_COUNT, (short) (count + 1));
+        place(slot, row);
+        return true;
+    }
+
+    /** Removes a row and its slot, and moves the slots after it down by one. */
+    public void removeAt(int slot) {
+        remove(slot);
+        int count = slotCount();
+        int from = HEADER + SLOT * slot;
+        System.arraycopy(bytes, from + SLOT, bytes, from, SLOT * (count - slot - 1));
+        buffer.putShort(SLOT_COUNT, (short) (count - 1));
+    }
+
+    /** Removes all rows and slots. The rest of the header stays. */
+    public void clear() {
+        buffer.putShort(SLOT_COUNT, (short) 0);
+        buffer.putShort(ROWS_START, (short) Storage.PAGE_SIZE);
+        buffer.putShort(LEFT_BEHIND, (short) 0);
+    }
+
+    private static void checkSize(byte[] row) {
+        if (row.length == 0) throw new IllegalArgumentException("a row cannot be empty");
+        if (row.length > MAX_ROW) throw new RowTooLargeException(row.length);
+    }
+
+    private boolean makeRoom(int needed) {
+        if (needed > freeSpace()) return false;
+        if (needed > gap()) closeGaps();
+        return true;
+    }
+
+    private void place(int slot, byte[] row) {
         int start = rowsStart() - row.length;
         System.arraycopy(row, 0, bytes, start, row.length);
         buffer.putShort(ROWS_START, (short) start);
-        if (newSlot) buffer.putShort(SLOT_COUNT, (short) (slot + 1));
         setSlot(slot, start, row.length);
-        return slot;
     }
 
     public boolean hasRow(int slot) {

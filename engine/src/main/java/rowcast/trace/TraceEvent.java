@@ -27,6 +27,12 @@ public sealed interface TraceEvent {
         }
     }
 
+    /** A table or tree got this page: a free one, or a new one at the end of the file. */
+    record PageTaken(int page, int owner, boolean reused) implements TraceEvent {}
+
+    /** The page has no owner any more and waits in the list of free pages. */
+    record PageFreed(int page) implements TraceEvent {}
+
     /** A new row version of this many bytes was stored by this transaction. */
     record RowInsert(int page, int slot, int bytes, long transaction) implements TraceEvent {}
 
