@@ -100,7 +100,7 @@ final class EngineCheck {
         return Arrays.toString(Arrays.copyOfRange(events, from, to));
     }
 
-    private static String checksum(Storage storage) {
+    static String checksum(Storage storage) {
         var crc = new CRC32();
         byte[] page = new byte[Storage.PAGE_SIZE];
         for (int id = 0; id < storage.pageCount(); id++) {

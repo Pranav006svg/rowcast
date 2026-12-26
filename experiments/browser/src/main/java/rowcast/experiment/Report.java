@@ -41,6 +41,7 @@ final class Report {
         int[] two = new int[2];
         line(out, "bad index " + throwsError(() -> two[text.hashCode()]++));
         for (String result : EngineCheck.results()) line(out, result);
+        for (String result : TreeCheck.results()) line(out, result);
         return out.toString();
     }
 
