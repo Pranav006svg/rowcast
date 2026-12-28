@@ -7,6 +7,8 @@
 - Machine: laptop, Intel Core i9-14900HX, 32 GB RAM, Windows 11
 - Java: Temurin 25.0.5.1
 
+**Changed since:** an index filled in order now has full leaves. [The new numbers](2026-12-28-end-split.md) replace the "in order" ones here.
+
 These are page counts, not times. They come out the same on every run. The table has an `id` that grows with each row and a `number` in random order, with an index on each: one index got its keys in order, the other at random. Keys are 8-byte integers. A page holds 4,060 bytes of entries.
 
 ## One row by its key

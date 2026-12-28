@@ -46,9 +46,19 @@ The first runs the tests. The second compiles the engine code, and an earlier ex
 | 100,000 | 4 | 1,815 |
 | 1,000,000 | 4 | 18,482 |
 
-The index loses when many rows are wanted. Fetching 10% of a million rows in random order took 100,205 reads, 5.4 times a full scan. Inserting keys in order leaves the leaves only half full. [All counts and commands](bench/results/2026-12-26-b-plus-tree.md).
+The index loses when many rows are wanted. Fetching 10% of a million rows in random order took 100,205 reads, 5.4 times a full scan. [All counts and commands](bench/results/2026-12-26-b-plus-tree.md).
 
-**Is the tree correct?** A million random operations from a fixed seed gave the same answers as Java's sorted map, with 8 pages of memory and the file closed and reopened every 50,000 operations. 18 mistakes put into the tree on purpose were [all caught](bench/results/2026-12-26-b-plus-tree.md#do-the-tests-notice-a-broken-tree).
+**Keys in order.** An id that grows with every row used to leave every leaf half empty. Now the last leaf stays full and the new key starts the next one:
+
+| 1,000,000 keys | Pages before | Pages now | Leaves full, before | Leaves full, now |
+|---|---|---|---|---|
+| In order | 9,451 | 4,748 | 50.1% | 99.7% |
+| Each up to 10 places late | 9,451 | 9,136 | 50.1% | 51.8% |
+| At random | 6,928 | 6,928 | 68.2% | 68.2% |
+
+It hardly helps when keys are only almost in order. Full leaves also have no room: adding 1% more keys in between brought the 4,748 pages to 8,875. [Before, after and the costs](bench/results/2026-12-28-end-split.md).
+
+**Is the tree correct?** A million random operations from a fixed seed gave the same answers as Java's sorted map, with 8 pages of memory and the file closed and reopened every 50,000 operations. 27 mistakes put into the tree and its checker on purpose were [all caught](bench/results/2026-12-28-end-split.md#do-the-tests-notice-a-broken-tree).
 
 **The buffer pool.** Page reads and writes for the same work on a table of 791 pages:
 

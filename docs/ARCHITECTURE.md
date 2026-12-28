@@ -97,11 +97,11 @@ The cost of the chain is that a scan learns the next page only after reading thi
 ## The B+ tree
 
 ```
-                  [ 50 ]                      root
-             /            \
-        [ 30 ]            [ 70 90 ]           keys that show the way
-       /      \          /    |     \
- [10 20] -> [30 40] -> [50 60] -> [70 80] -> [90 100]     leaves: key and row address
+                         [ 70 ]                               root
+                 /                   \
+            [ 40 ]                    [ 100 130 ]             keys that show the way
+           /      \                  /     |     \
+ [10 20 30] -> [40 50 60] -> [70 80 90] -> [100 110 120] -> [130]     leaves: key and row address
 ```
 
 Only leaves hold rows' addresses, all leaves are equally deep, and each points to the next. A lookup reads one page per level. A range scan finds its first key and then follows the links.
@@ -112,13 +112,19 @@ Only leaves hold rows' addresses, all leaves are equally deep, and each points t
 
 **Equal keys are ordered by row address.** Each entry is therefore unique, and one row can be removed without looking through all others with the same key.
 
-**Splits, borrowing and merging.** A full node is cut in the middle. A node that falls below a third takes entries from a neighbour, or merges with it if both fit in one page. A third and not a half, so that a node that has just been split is not merged again after a few deletes. Keys have different lengths, so "full" is counted in bytes. A key can take 650 bytes, so six of the longest fit in a node and a split always leaves two nodes that are full enough.
+**Splits, borrowing and merging.** A full node is cut in the middle, with one exception below. A node that falls below a third takes entries from a neighbour, or merges with it if both fit in one page. A third and not a half, so that a node that has just been split is not merged again after a few deletes. Keys have different lengths, so "full" is counted in bytes. A key can take 650 bytes, so six of the longest fit in a node and a split always leaves two nodes that are full enough.
+
+**Keys in order: the last leaf stays full.** An id that grows with every row always adds the highest key. Cutting the last leaf in the middle would leave its left half behind, half empty, for good. So when the new key is the highest in the index and the last leaf is full, that leaf stays as it is and the new key starts the next one alone. In the picture, 130 did that. All other splits, also of the nodes above, stay in the middle.
+
+The last leaf may therefore hold less than a third, down to a single key. It is left alone until it is empty, and then it merges with its left neighbour. No other leaf can end up that empty, because the last leaf only gets a leaf to its right when it is full. [Measured](../bench/results/2026-12-28-end-split.md): half the pages for keys in order.
+
+What was given up: full leaves have no room, so each one splits as soon as a key is added between the others. Adding and deleting one key at the edge of a full last leaf makes and removes a leaf each time. And keys that arrive only almost in order gain little.
 
 **One page at a time.** Every step copies what it needs, lets the page go and asks for the next, so the tree works even in a pool of one page. This is possible because only one statement runs at a time. Databases that run many at once have to hold the pages on the way down.
 
 **A cursor survives changes.** `DELETE ... WHERE` removes entries while it scans. The cursor sees that the tree has changed and searches again for the place after the last entry it returned.
 
-**Known weakness.** Keys that only grow leave every leaf half empty, because the cut is always in the middle. [Measured](../bench/results/2026-12-26-b-plus-tree.md). **Until there is a log, a crash or a disk error in the middle of a split can break the tree.**
+**Known weakness.** Keys that arrive from high to low, or almost in order, still leave leaves about half empty. **Until there is a log, a crash or a disk error in the middle of a split can break the tree.**
 
 ## The buffer pool
 
