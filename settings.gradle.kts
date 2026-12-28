@@ -1,3 +1,3 @@
 rootProject.name = "rowcast"
 
-include("engine", "experiments:browser", "experiments:pool", "experiments:tree")
+include("engine", "experiments:browser", "experiments:pool", "experiments:sql", "experiments:tree")

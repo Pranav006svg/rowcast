@@ -26,3 +26,5 @@ jobs:
         run: ./gradlew build
       - name: Browser build gives the same answers as the JVM
         run: ./gradlew :experiments:browser:browserCheck
+      - name: SQLite groups operators as the parser does
+        run: ./gradlew :experiments:sql:precedenceCheck
