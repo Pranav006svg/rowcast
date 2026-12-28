@@ -1,0 +1,24 @@
+package rowcast.sql;
+
+import java.util.List;
+
+/** One whole SQL statement, as a tree. The span leaves out a semicolon at the end. */
+public sealed interface Statement extends SyntaxNode {
+    record CreateTable(Name table, List<NewColumn> columns, Span span) implements Statement {}
+
+    record CreateIndex(Name index, Name table, Name column, Span span) implements Statement {}
+
+    /** The list of columns is empty if none were named. Then the values are for all of them. */
+    record Insert(Name table, List<Name> columns, List<NewRow> rows, Span span)
+            implements Statement {}
+
+    /** Where and limit are null, and order is empty, if they were not written. */
+    record Select(
+            List<SelectItem> items,
+            Name table,
+            Where where,
+            List<SortKey> order,
+            Limit limit,
+            Span span)
+            implements Statement {}
+}

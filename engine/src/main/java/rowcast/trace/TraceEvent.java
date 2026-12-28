@@ -4,6 +4,14 @@ import java.util.List;
 
 /** One thing the engine did. The website draws these, so they only ever describe real work. */
 public sealed interface TraceEvent {
+    // Events of the SQL parser. Start and end are places in the text, as in Span.
+
+    /** The parser read the next word, number or sign. */
+    record SqlToken(String kind, String value, int start, int end) implements TraceEvent {}
+
+    /** A part of the tree is finished. All parts below it were finished before. */
+    record SqlNode(String label, int start, int end) implements TraceEvent {}
+
     record PageRead(int page) implements TraceEvent {}
 
     record PageWrite(int page) implements TraceEvent {}

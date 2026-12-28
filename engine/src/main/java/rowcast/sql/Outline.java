@@ -1,0 +1,85 @@
+package rowcast.sql;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import rowcast.sql.SyntaxNode.AllColumns;
+import rowcast.sql.SyntaxNode.Limit;
+import rowcast.sql.SyntaxNode.Name;
+import rowcast.sql.SyntaxNode.NewColumn;
+import rowcast.sql.SyntaxNode.NewRow;
+import rowcast.sql.SyntaxNode.SortKey;
+import rowcast.sql.SyntaxNode.Where;
+
+/**
+ * The tree as labels and children, for drawing. A program that draws it does not have to know every
+ * kind of node.
+ */
+public record Outline(String label, Span span, List<Outline> children) {
+    public static Outline of(SyntaxNode node) {
+        // A loop, because a stream needs about ten times as much stack for each level.
+        var children = new ArrayList<Outline>();
+        for (SyntaxNode child : children(node)) children.add(of(child));
+        return new Outline(label(node), node.span(), children);
+    }
+
+    /** What to write into a node. Its children are not part of it. */
+    public static String label(SyntaxNode node) {
+        return switch (node) {
+            case Statement.CreateTable create -> "CREATE TABLE";
+            case Statement.CreateIndex create -> "CREATE INDEX";
+            case Statement.Insert insert -> "INSERT";
+            case Statement.Select select -> "SELECT";
+            case Name name -> "name " + SqlWriter.name(name.text());
+            case AllColumns all -> "*";
+            case NewColumn column -> column.type().name();
+            case NewRow row -> "row";
+            case Where where -> "WHERE";
+            case SortKey key -> key.descending() ? "ORDER BY, descending" : "ORDER BY";
+            case Limit limit -> "LIMIT " + limit.rows();
+            case Expression.Literal literal -> SqlWriter.write(literal);
+            case Expression.Column column -> "column " + SqlWriter.name(column.name());
+            case Expression.Negate negate -> "minus";
+            case Expression.Not not -> "NOT";
+            case Expression.Binary binary -> binary.operator().symbol;
+            case Expression.IsNull isNull -> isNull.negated() ? "IS NOT NULL" : "IS NULL";
+            case Expression.In in -> in.negated() ? "NOT IN" : "IN";
+            case Expression.Between between -> between.negated() ? "NOT BETWEEN" : "BETWEEN";
+        };
+    }
+
+    private static List<? extends SyntaxNode> children(SyntaxNode node) {
+        return switch (node) {
+            case Statement.CreateTable create -> join(create.table(), create.columns());
+            case Statement.CreateIndex create ->
+                    List.of(create.index(), create.table(), create.column());
+            case Statement.Insert insert -> {
+                var all = join(insert.table(), insert.columns());
+                all.addAll(insert.rows());
+                yield all;
+            }
+            case Statement.Select select -> {
+                var all = new ArrayList<SyntaxNode>(select.items());
+                all.add(select.table());
+                if (select.where() != null) all.add(select.where());
+                all.addAll(select.order());
+                if (select.limit() != null) all.add(select.limit());
+                yield all;
+            }
+            case NewColumn column -> List.of(column.name());
+            case NewRow row -> row.values();
+            case Where where -> List.of(where.condition());
+            case SortKey key -> List.of(key.by());
+            case Expression expression -> expression.children();
+            case Name name -> List.of();
+            case AllColumns all -> List.of();
+            case Limit limit -> List.of();
+        };
+    }
+
+    private static List<SyntaxNode> join(SyntaxNode first, List<? extends SyntaxNode> others) {
+        var all = new ArrayList<SyntaxNode>(Arrays.asList(first));
+        all.addAll(others);
+        return all;
+    }
+}

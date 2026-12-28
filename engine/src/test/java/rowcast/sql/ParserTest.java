@@ -1,0 +1,774 @@
+package rowcast.sql;
+
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static rowcast.sql.RandomSql.withoutPlaces;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Random;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
+import rowcast.sql.Expression.Literal;
+import rowcast.sql.Token.Kind;
+import rowcast.trace.Trace;
+import rowcast.trace.TraceEvent;
+
+@Timeout(value = 60, unit = TimeUnit.SECONDS, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+class ParserTest {
+    private static final long SEED = 20261228;
+
+    private static Expression condition(String text) {
+        var select = (Statement.Select) Parser.parse("SELECT * FROM t WHERE " + text);
+        return select.where().condition();
+    }
+
+    // The right tree
+
+    /** Written by hand. The writer could share a mistake with the parser; these cannot. */
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "a OR b AND c              | a OR (b AND c)",
+                "a AND b OR c              | (a AND b) OR c",
+                "a OR b AND c OR d         | (a OR (b AND c)) OR d",
+                "NOT a AND b               | (NOT a) AND b",
+                "NOT a OR b                | (NOT a) OR b",
+                "a AND NOT b OR c          | (a AND (NOT b)) OR c",
+                "NOT a = b                 | NOT (a = b)",
+                "NOT NOT a                 | NOT (NOT a)",
+                "NOT a IS NULL             | NOT (a IS NULL)",
+                "NOT a IN (1)              | NOT (a IN (1))",
+                "NOT a BETWEEN 1 AND 2     | NOT (a BETWEEN 1 AND 2)",
+                "a = 1 AND b = 2           | (a = 1) AND (b = 2)",
+                "a = b OR c                | (a = b) OR c",
+                "a + 1 > b * 2             | (a + 1) > (b * 2)",
+                "a + b * c                 | a + (b * c)",
+                "a * b + c                 | (a * b) + c",
+                "a - b - c                 | (a - b) - c",
+                "a / b / c                 | (a / b) / c",
+                "a / b * c                 | (a / b) * c",
+                "a % b * c                 | (a % b) * c",
+                "a - b + c                 | (a - b) + c",
+                "a - b % c                 | a - (b % c)",
+                "-a * b                    | (-a) * b",
+                "-a + b                    | (-a) + b",
+                "a * -b                    | a * (-b)",
+                "a - -b                    | a - (-b)",
+                "5--3                      | 5 - (-3)",
+                "- -a                      | -(-a)",
+                "a + 1 IS NULL             | (a + 1) IS NULL",
+                "a BETWEEN 1 AND 2 AND b   | (a BETWEEN 1 AND 2) AND b",
+                "a BETWEEN 1 AND 2 OR b    | (a BETWEEN 1 AND 2) OR b",
+                "a BETWEEN b + 1 AND c * 2 | a BETWEEN (b + 1) AND (c * 2)",
+                "a IN (1, b OR c AND d)    | a IN (1, (b OR (c AND d)))",
+                "a = 'x' AND b OR c = 2    | ((a = 'x') AND b) OR (c = 2)",
+            })
+    void operatorsHoldTogetherAsTheyShould(String without, String with) {
+        assertEquals(withoutPlaces(condition(with)), withoutPlaces(condition(without)));
+    }
+
+    /** They mean the same, but the tree keeps what was written. */
+    @Test
+    void notBetweenIsOneOperator() {
+        assertEquals("NOT BETWEEN", Outline.label(condition("a NOT BETWEEN 1 AND 2")));
+        assertEquals("NOT", Outline.label(condition("NOT a BETWEEN 1 AND 2")));
+        assertEquals("NOT IN", Outline.label(condition("a NOT IN (1)")));
+        assertEquals("IS NOT NULL", Outline.label(condition("a IS NOT NULL")));
+    }
+
+    @Test
+    void theShapeOfTheTreeIsAsDrawn() {
+        assertEquals(
+                """
+                SELECT
+                  column name
+                  name students
+                  WHERE
+                    OR
+                      >
+                        column age
+                        18
+                      AND
+                        =
+                          column city
+                          'Chennai'
+                        =
+                          column active
+                          TRUE
+                """,
+                draw(
+                        "SELECT name FROM students WHERE age > 18 OR city = 'Chennai' AND active ="
+                                + " true"));
+        assertEquals(
+                """
+                INSERT
+                  name t
+                  name a
+                  row
+                    1
+                  row
+                    -2.50
+                """,
+                draw("insert into t (a) values (1), (-2.50);"));
+        assertEquals(
+                """
+                CREATE TABLE
+                  name t
+                  INTEGER
+                    name id
+                  BOOLEAN
+                    name date
+                """,
+                draw("create table t (id int, date bool)"));
+        assertEquals(
+                """
+                SELECT
+                  *
+                  name t
+                  ORDER BY
+                    column a
+                  ORDER BY, descending
+                    minus
+                      column b
+                  LIMIT 10
+                """,
+                draw("SELECT * FROM t ORDER BY a ASC, -b DESC LIMIT 10"));
+        assertEquals(
+                """
+                CREATE INDEX
+                  name by_city
+                  name students
+                  name city
+                """,
+                draw("CREATE INDEX by_city ON students (city)"));
+    }
+
+    private static String draw(String sql) {
+        var out = new StringBuilder();
+        draw(Outline.of(Parser.parse(sql)), "", out);
+        return out.toString();
+    }
+
+    private static void draw(Outline node, String indent, StringBuilder out) {
+        out.append(indent).append(node.label()).append("\n");
+        for (Outline child : node.children()) draw(child, indent + "  ", out);
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "7                    | Int[value=7]",
+                "-7                   | Int[value=-7]",
+                "- 7                  | Int[value=-7]",
+                "007                  | Int[value=7]",
+                "9223372036854775807  | Int[value=9223372036854775807]",
+                "-9223372036854775808 | Int[value=-9223372036854775808]",
+                "1.50                 | Decimal[value=1.50]",
+                "-.5                  | Decimal[value=-0.5]",
+                "'it''s'              | Text[value=it's]",
+                "''                   | Text[value=]",
+                "'SELECT -- (;'       | Text[value=SELECT -- (;]",
+                "nUlL                 | Null[]",
+                "True                 | Bool[value=true]",
+                "FALSE                | Bool[value=false]",
+            })
+    void valuesAreReadExactly(String sql, String value) {
+        assertEquals(value, ((Literal) condition(sql)).value().toString());
+    }
+
+    @Test
+    void namesKeepTheirSpelling() {
+        assertEquals("Column(Alter )", withoutPlaces(condition("Alter")));
+        assertEquals("Column(order )", withoutPlaces(condition("\"order\"")));
+        assertEquals("Column(a\"b )", withoutPlaces(condition("\"a\"\"b\"")));
+        assertEquals("Column(பெயர் )", withoutPlaces(condition("பெயர்")));
+        // Java's toUpperCase would turn the first letter, a long s, into a normal S.
+        assertEquals("Column(ſelect )", withoutPlaces(condition("ſelect")));
+    }
+
+    // There and back
+
+    /**
+     * Each random tree is written twice, with as few brackets as possible and with brackets around
+     * everything. Both must give the same tree back.
+     */
+    @Test
+    @Tag("slow") // So that breakParser can try the quick tests first.
+    void whatIsWrittenIsReadAsTheSameTree() {
+        var sql = new RandomSql(new Random(SEED));
+        var kinds = new HashMap<Class<?>, Integer>();
+        for (int i = 0; i < 20_000; i++) {
+            Statement tree = sql.statement();
+            String wanted = withoutPlaces(tree);
+            String shortest = SqlWriter.write(tree);
+            assertEquals(wanted, withoutPlaces(Parser.parse(shortest)), shortest);
+            assertEquals(shortest, SqlWriter.write(Parser.parse(shortest)));
+            String messy = sql.messy(tree);
+            assertEquals(wanted, withoutPlaces(Parser.parse(messy)), messy);
+            kinds.merge(tree.getClass(), 1, Integer::sum);
+        }
+        assertEquals(4, kinds.size());
+        System.out.println("20,000 random statements, each written in two ways: " + kinds.values());
+    }
+
+    @Test
+    void theWriterUsesNoBracketsThatAreNotNeeded() {
+        for (String sql :
+                List.of(
+                        "SELECT * FROM t WHERE a OR b AND NOT c = 1 + 2 * -d",
+                        "SELECT (a OR b) AND c FROM t",
+                        "SELECT a - (b - c), a - b - c, -(5), -5, - -a, - -5 FROM t",
+                        "SELECT (NOT a) = b, (a = b) = c, (a IS NULL) IS NULL FROM \"order\"",
+                        "INSERT INTO t (a, b) VALUES (1, 'it''s'), (NULL, TRUE)",
+                        "SELECT a FROM t WHERE a NOT IN (1, 2) ORDER BY a DESC, b LIMIT 3")) {
+            assertEquals(sql, SqlWriter.write(Parser.parse(sql)));
+        }
+    }
+
+    // Places in the text
+
+    /** The text of every expression, cut out by its span, must be that expression again. */
+    @Test
+    @Tag("slow") // So that breakParser can try the quick tests first.
+    void everyNodeAndTokenKnowsItsPlace() {
+        var sql = new RandomSql(new Random(SEED + 1));
+        int checked = 0;
+        for (int i = 0; i < 2_000; i++) {
+            Statement tree = sql.statement();
+            for (String text : List.of(sql.messy(tree), SqlWriter.write(tree))) {
+                Statement parsed = Parser.parse(text);
+                assertEquals(
+                        withoutPlaces(parsed),
+                        withoutPlaces(Parser.parse(cut(text, parsed.span()))));
+                childrenAreInsideAndInOrder(Outline.of(parsed));
+                if (parsed instanceof Statement.Select select) {
+                    if (select.where() == null) continue;
+                    assertTrue(cut(text, select.where().span()).toUpperCase().startsWith("WHERE"));
+                    checked += expressionsAreWhereTheySay(text, select.where().condition());
+                }
+                tokensCoverTheText(text);
+            }
+        }
+        assertTrue(checked > 10_000, "only " + checked);
+    }
+
+    private static String cut(String text, Span span) {
+        return text.substring(span.start(), span.end());
+    }
+
+    private static int expressionsAreWhereTheySay(String text, Expression expression) {
+        String own = cut(text, expression.span());
+        assertEquals(withoutPlaces(expression), withoutPlaces(condition(own)), own);
+        int count = 1;
+        for (var child : expression.children()) count += expressionsAreWhereTheySay(text, child);
+        return count;
+    }
+
+    private static void childrenAreInsideAndInOrder(Outline node) {
+        int from = node.span().start();
+        for (Outline child : node.children()) {
+            assertTrue(child.span().start() >= from, node + " has a child too far left");
+            assertTrue(child.span().end() > child.span().start(), child + " is empty");
+            from = child.span().end();
+            childrenAreInsideAndInOrder(child);
+        }
+        assertTrue(from <= node.span().end(), node + " has a child too far right");
+    }
+
+    private static void tokensCoverTheText(String text) {
+        int at = 0;
+        for (Token token : Tokenizer.tokens(text)) {
+            String between = text.substring(at, token.span().start());
+            if (token.kind() == Kind.END) {
+                assertEquals(new Span(at, at), token.span());
+                return;
+            }
+            String left = between.replaceAll("-- [^\n]*", "").replace('\u00a0', ' ');
+            assertTrue(left.isBlank(), "not in any token: " + between);
+            assertTrue(token.span().end() > token.span().start());
+            at = token.span().end();
+        }
+    }
+
+    @Test
+    void theTraceShowsTokensAndFinishedNodesInOrder() {
+        var events = new ArrayList<String>();
+        var trace =
+                Trace.to(event ->
+                        events.add(
+                                switch (event) {
+                                    case TraceEvent.SqlToken token -> token.value();
+                                    case TraceEvent.SqlNode node ->
+                                            "[" + node.label() + " " + node.start() + "]";
+                                    default -> throw new AssertionError(event);
+                                }));
+        Parser.parse("SELECT a FROM t WHERE a OR b AND c", trace);
+        assertEquals(
+                "SELECT a FROM [column a 7] t WHERE [name t 14] a OR [column a 22] b AND"
+                        + " [column b 27] c  [column c 33] [AND 27] [OR 22] [WHERE 16] [SELECT 0]",
+                String.join(" ", events));
+    }
+
+    // Errors
+
+    private static void fails(String sql, String expected) {
+        var error = assertThrows(SqlException.class, () -> Parser.parse(sql), sql);
+        assertEquals(expected.stripTrailing(), error.getMessage());
+    }
+
+    @Test
+    void misspelledKeywords() {
+        fails(
+                "SELCT name FROM students",
+                """
+                Line 1, column 1: expected CREATE, INSERT or SELECT, but found SELCT. Did you mean SELECT?
+                SELCT name FROM students
+                ^
+                """);
+        fails(
+                "SELECT name FORM students",
+                """
+                Line 1, column 13: expected an operator, a comma or FROM, but found FORM. Did you mean FROM?
+                SELECT name FORM students
+                            ^
+                """);
+        fails(
+                "SELECT *\nFROM students\nWEHRE age > 18",
+                """
+                Line 3, column 1: expected WHERE, ORDER BY, LIMIT or the end of the statement, but found WEHRE. Did you mean WHERE?
+                WEHRE age > 18
+                ^
+                """);
+        fails(
+                "SELECT a FROM t WHERE a > 1 ODER BY a",
+                """
+                Line 1, column 29: expected an operator, ORDER BY, LIMIT or the end of the statement, but found ODER. Did you mean ORDER?
+                SELECT a FROM t WHERE a > 1 ODER BY a
+                                            ^
+                """);
+        fails(
+                "CREATE TABLE t (id INTEGR)",
+                """
+                Line 1, column 20: expected a type (INTEGER, DECIMAL, TEXT, BOOLEAN or DATE), but found INTEGR. Did you mean INTEGER?
+                CREATE TABLE t (id INTEGR)
+                                   ^
+                """);
+        for (var pair :
+                List.of(
+                        "CREAT TABLE t (a INT)|CREATE",
+                        "CREATE TABEL t (a INT)|TABLE",
+                        "CREATE INDX i ON t (a)|INDEX",
+                        "INSERT INOT t VALUES (1)|INTO",
+                        "INSERT INTO t VALEUS (1)|VALUES",
+                        "SELECT a FROM t WHERE a BETWEN 1 AND 2|BETWEEN",
+                        "SELECT a FROM t WHERE a BETWEEN 1 ADN 2|AND",
+                        "SELECT a FROM t WHERE a = 1 AN b = 2|AND",
+                        "SELECT a FROM t WHERE a = 1 RO b = 2|OR",
+                        "SELECT a FROM t WHERE a IS NOT NUL|NULL",
+                        "SELECT a FROM t ORDER YB a|BY",
+                        "SELECT a FROM t ORDER BY a DECS|DESC",
+                        "SELECT a FROM t LIMT 5|LIMIT")) {
+            String[] parts = pair.split("\\|");
+            var error = assertThrows(SqlException.class, () -> Parser.parse(parts[0]));
+            assertTrue(error.problem().endsWith("Did you mean " + parts[1] + "?"), error::problem);
+        }
+        // Nothing is close to these, so there must be no guess.
+        for (String sql :
+                List.of(
+                        "SELECT a b FROM t",
+                        "HELLO",
+                        "SELECT a FROM t x",
+                        "SELECT a AS b FROM t",
+                        "SELECT \"FORM\" t")) {
+            var error = assertThrows(SqlException.class, () -> Parser.parse(sql));
+            assertFalse(error.problem().contains("Did you mean"), error::problem);
+        }
+    }
+
+    @Test
+    void brackets() {
+        fails(
+                "SELECT * FROM t WHERE (a = 1 OR b = 2",
+                """
+                Line 1, column 38: the statement ends too early: expected an operator or a closing bracket. The ( at line 1, column 23 is not closed.
+                SELECT * FROM t WHERE (a = 1 OR b = 2
+                                                     ^
+                """);
+        fails(
+                "SELECT * FROM t WHERE (a = 1 ORDER BY a",
+                """
+                Line 1, column 30: expected an operator or a closing bracket, but found the keyword ORDER. The ( at line 1, column 23 is not closed.
+                SELECT * FROM t WHERE (a = 1 ORDER BY a
+                                             ^
+                """);
+        // The bracket is closed, only a word is too much.
+        fails(
+                "CREATE TABLE t (id INT NOT NULL)",
+                """
+                Line 1, column 24: expected a comma or a closing bracket, but found the keyword NOT.
+                CREATE TABLE t (id INT NOT NULL)
+                                       ^
+                """);
+        fails(
+                "SELECT * FROM t WHERE a = 1)",
+                """
+                Line 1, column 28: this ) has no opening bracket
+                SELECT * FROM t WHERE a = 1)
+                                           ^
+                """);
+        fails(
+                "INSERT INTO t VALUES 1, 2",
+                """
+                Line 1, column 22: expected an opening bracket, but found the number 1.
+                INSERT INTO t VALUES 1, 2
+                                     ^
+                """);
+        fails(
+                "SELECT a FROM t WHERE a IN ()",
+                """
+                Line 1, column 29: expected a column or a value, but found a closing bracket.
+                SELECT a FROM t WHERE a IN ()
+                                            ^
+                """);
+    }
+
+    @Test
+    void quotes() {
+        fails(
+                "SELECT * FROM students WHERE city = 'Chennai AND age > 18",
+                """
+                Line 1, column 37: this text has no closing '
+                SELECT * FROM students WHERE city = 'Chennai AND age > 18
+                                                    ^
+                """);
+        fails(
+                "SELECT * FROM t WHERE a = 'it's",
+                """
+                Line 1, column 31: expected an operator, ORDER BY, LIMIT or the end of the statement, but found s. To write a ' inside a text, write it twice: 'it''s'.
+                SELECT * FROM t WHERE a = 'it's
+                                              ^
+                """);
+        fails(
+                "SELECT \"name FROM t",
+                """
+                Line 1, column 8: this name has no closing "
+                SELECT "name FROM t
+                       ^
+                """);
+        fails(
+                "SELECT * FROM t WHERE a = ‘x’",
+                """
+                Line 1, column 27: this is a curly quote. Text needs straight ones: 'Chennai'
+                SELECT * FROM t WHERE a = ‘x’
+                                          ^
+                """);
+    }
+
+    /** What is missing when a statement stops after each of its words. */
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "~~                            | CREATE, INSERT or SELECT",
+                "SELECT                        | *, a column or a value",
+                "SELECT a,                     | *, a column or a value",
+                "SELECT a                      | an operator, a comma or FROM",
+                "SELECT a FROM                 | the name of a table",
+                "SELECT a FROM t WHERE         | a column or a value",
+                "SELECT a FROM t WHERE a >     | a column or a value",
+                "SELECT a FROM t WHERE a = 1 AND | a column or a value",
+                "SELECT a FROM t WHERE NOT     | a column or a value",
+                "SELECT a FROM t WHERE a NOT   | BETWEEN or IN",
+                "SELECT a FROM t WHERE a IS    | NOT or NULL",
+                "SELECT a FROM t WHERE a IS NOT | NULL",
+                "SELECT a FROM t WHERE a IN    | an opening bracket",
+                "SELECT a FROM t WHERE a BETWEEN 1 | an operator or AND",
+                "SELECT a FROM t WHERE a BETWEEN 1 AND | a column or a value",
+                "SELECT a FROM t ORDER         | BY",
+                "SELECT a FROM t ORDER BY      | a column or a value",
+                "SELECT a FROM t LIMIT         | a whole number",
+                "INSERT                        | INTO",
+                "INSERT INTO                   | the name of a table",
+                "INSERT INTO t                 | an opening bracket or VALUES",
+                "INSERT INTO t VALUES          | an opening bracket",
+                "INSERT INTO t VALUES (1),     | an opening bracket",
+                "CREATE                        | TABLE or INDEX",
+                "CREATE TABLE                  | a name for the table",
+                "CREATE TABLE t                | an opening bracket",
+                "CREATE TABLE t (              | a name for a column",
+                "CREATE TABLE t (a             | a type (INTEGER, DECIMAL, TEXT, BOOLEAN or DATE)",
+                "CREATE INDEX                  | a name for the index",
+                "CREATE INDEX i                | ON",
+                "CREATE INDEX i ON t           | an opening bracket",
+                "CREATE INDEX i ON t (         | the name of a column",
+            })
+    void halfFinishedStatements(String sql, String missing) {
+        // Spaces and a comment after the last word must not move the place.
+        var error = assertThrows(SqlException.class, () -> Parser.parse(sql + "  \n-- end\n"));
+        assertEquals("the statement ends too early: expected " + missing + ".", error.problem());
+        assertEquals(new Span(sql.length(), sql.length()), error.span());
+    }
+
+    @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            quoteCharacter = '~',
+            value = {
+                "SELECT FROM t                      | 7  | but found the keyword FROM.",
+                "SELECT a, FROM t                   | 10 | but found the keyword FROM.",
+                "SELECT a FROM order                | 14 | put it in double quotes: \"order\".",
+                "SELECT a FROM t WHERE 1 < a < 5    | 28 | a comparison cannot follow another one",
+                "SELECT a FROM t WHERE a = b IS NULL | 28 | a comparison cannot follow another one",
+                "SELECT s.name FROM s               | 8  | write only the column's name",
+                "SELECT a FROM t, u                 | 15 | but found a comma.",
+                "SELECT a. FROM t WHERE 1           | 8  | write only the column's name",
+                "SELECT a FROM t;;                  | 16 | but found a semicolon.",
+                "SELECT count(*) FROM t             | 12 | Rowcast has no functions yet",
+                "SELECT a FROM t LIMIT -1           | 22 | expected a whole number, but found -.",
+                "SELECT a FROM t LIMIT 1.5          | 22 | but found the number 1.5.",
+                "SELECT a FROM t; SELECT b FROM t   | 17 | Rowcast runs one statement at a time.",
+                "SELECT 9223372036854775808 FROM t  | 7  | whole numbers go from",
+                "SELECT 12abc FROM t                | 9  | a number cannot go on with a letter",
+                "SELECT 5. FROM t                   | 9  | expected a digit after the decimal point",
+                "SELECT a FROM t WHERE a == 1       | 25 | expected a column or a value",
+                "SELECT a ? FROM t                  | 9  | does not use the character ?",
+                "SELECT `a` FROM t                  | 7  | go in double quotes",
+                "SELECT \"\" FROM t                 | 7  | a name cannot be empty",
+                "CREATE TABLE t (a DECIMAL(10, 2))  | 25 | types have no size here",
+                "CREATE TABLE t (a VARCHAR(10))     | 18 | expected a type (INTEGER",
+                "CREATE INDEX i ON t (a, b)         | 22 | an index has only one column",
+                "INSERT INTO t VALUES (1 2)         | 24 | expected an operator, a comma or a closing bracket, but",
+            })
+    void otherMistakes(String sql, int position, String part) {
+        var error = assertThrows(SqlException.class, () -> Parser.parse(sql));
+        assertEquals(position, error.span().start(), error::getMessage);
+        assertTrue(error.problem().contains(part), error::problem);
+    }
+
+    /** Letters that are wider, narrower or longer than one char must not move the ^. */
+    @Test
+    void theArrowPointsAtTheRightLetter() {
+        fails(
+                "SELECT\ta,\t? FROM t",
+                "Line 1, column 11: SQL does not use the character ? here\n"
+                        + "SELECT\ta,\t? FROM t\n"
+                        + "      \t  \t^");
+        fails(
+                "SELECT '🚆', ? FROM t",
+                "Line 1, column 13: SQL does not use the character ? here\n"
+                        + "SELECT '🚆', ? FROM t\n"
+                        + "             ^");
+        // Each vowel sign and the dot are drawn on the letter before them.
+        fails(
+                "SELECT 'e\u0301', ? FROM t",
+                "Line 1, column 14: SQL does not use the character ? here\n"
+                        + "SELECT 'e\u0301', ? FROM t\n"
+                        + "            ^");
+        for (String newLine : List.of("\n", "\r\n", "\r")) {
+            fails(
+                    "SELECT a" + newLine + newLine + "FROM t WHERE ?" + newLine + "LIMIT 1",
+                    "Line 3, column 14: SQL does not use the character ? here\n"
+                            + "FROM t WHERE ?\n"
+                            + "             ^");
+        }
+        String longLine = "SELECT " + "a, ".repeat(1_000) + "? " + "b".repeat(1_000);
+        var error = assertThrows(SqlException.class, () -> Parser.parse(longLine));
+        String[] lines = error.getMessage().split("\n");
+        assertTrue(lines[1].length() < 100, "a very long line is cut");
+        assertEquals('?', lines[1].charAt(lines[2].indexOf('^')));
+    }
+
+    // Anything at all
+
+    /** Either a tree or a clean error, whatever the text. */
+    private static boolean survives(String text) {
+        try {
+            Statement tree = Parser.parse(text);
+            String again = SqlWriter.write(tree);
+            assertEquals(withoutPlaces(tree), withoutPlaces(Parser.parse(again)), text);
+            return true;
+        } catch (SqlException e) {
+            assertTrue(e.span().start() >= 0 && e.span().start() <= e.span().end(), text);
+            assertTrue(e.span().end() <= text.length(), text);
+            assertTrue(e.getMessage().length() < 700, "a long message: " + e.getMessage());
+            assertTrue(e.getMessage().endsWith("^"));
+            assertTrue(UTF_8.newEncoder().canEncode(e.getMessage()), "half an emoji: " + text);
+            return false;
+        }
+    }
+
+    @Test
+    void randomGarbageGivesACleanError() {
+        var random = new Random(SEED + 2);
+        String letters = "abzAZ_09 .,;()'\"+-*/%<>=!\n\t\r\\`?#\0é🚆ச்‘\ud83d\u00a0";
+        for (int i = 0; i < 200_000; i++) {
+            var text = new StringBuilder(i % 2 == 0 ? "" : "SELECT * FROM t WHERE a ");
+            for (int n = random.nextInt(30); n > 0; n--) {
+                text.append(
+                        random.nextInt(20) == 0
+                                ? (char) random.nextInt(0x10000)
+                                : letters.charAt(random.nextInt(letters.length())));
+            }
+            survives(text.toString());
+        }
+    }
+
+    @Test
+    void randomWordsGiveATreeOrACleanError() {
+        var random = new Random(SEED + 3);
+        var words = new ArrayList<>(Tokenizer.KEYWORDS.stream().sorted().toList());
+        words.addAll(List.of("a", "t", "1", "-2.5", "'x'", "(", ")", "(", ")", ",", ";", "INT"));
+        words.addAll(List.of("+", "-", "*", "/", "%", "=", "<>", "<", "<=", ">", ">=", "."));
+        String[] starts = {
+            "", "SELECT", "SELECT a FROM t WHERE", "INSERT INTO t VALUES (", "CREATE"
+        };
+        int trees = 0;
+        for (int i = 0; i < 300_000; i++) {
+            var text = new StringBuilder(starts[i % starts.length]);
+            for (int n = random.nextInt(12); n > 0; n--) {
+                text.append(" ").append(words.get(random.nextInt(words.size())));
+            }
+            if (survives(text.toString())) trees++;
+        }
+        assertTrue(trees > 1_000, "hardly any text was right: " + trees);
+    }
+
+    /** Close to right is where a parser is most easily surprised. */
+    @Test
+    @Tag("slow") // So that breakParser can try the quick tests first.
+    void damagedStatementsGiveATreeOrACleanError() {
+        var random = new Random(SEED + 4);
+        var sql = new RandomSql(random);
+        for (int i = 0; i < 50_000; i++) {
+            Statement tree = sql.statement();
+            var text = new StringBuilder(i % 2 == 0 ? SqlWriter.write(tree) : sql.messy(tree));
+            for (int n = random.nextInt(1, 4); n > 0 && text.length() > 0; n--) {
+                int at = random.nextInt(text.length());
+                switch (random.nextInt(4)) {
+                    case 0 -> text.deleteCharAt(at);
+                    case 1 -> text.insert(at, text.charAt(random.nextInt(text.length())));
+                    case 2 -> text.setLength(at);
+                    default -> text.delete(at, Math.min(at + 10, text.length()));
+                }
+            }
+            survives(text.toString());
+        }
+    }
+
+    /** Half an emoji can come from a program that cuts a text in the wrong place. */
+    @Test
+    void halfAnEmojiIsNeverSentBack() {
+        for (String sql :
+                List.of(
+                        "SELECT \ud83d",
+                        "\ud83d",
+                        "SELECT '\ud83d' x y",
+                        "SELECT a \"\ud83d\" b")) {
+            assertFalse(survives(sql));
+        }
+    }
+
+    // Very deep and very long
+
+    @ParameterizedTest
+    @ValueSource(strings = {"(", "NOT ", "- ", "a IN (", "NOT (", "-("})
+    void deepNestingIsRefusedAndNotACrash(String part) {
+        String start = "SELECT * FROM t WHERE ";
+        for (int depth : new int[] {201, 10_000, 1_000_000}) {
+            String text = start + part.repeat(depth) + "a";
+            var error = assertThrows(SqlException.class, () -> Parser.parse(text));
+            assertTrue(error.problem().startsWith("this is nested too deeply"), error::problem);
+        }
+        int each = part.equals("NOT (") || part.equals("-(") ? 2 : 1;
+        int most = Parser.MAX_NESTING / each;
+        String close = ")".repeat(part.contains("(") ? most : 0);
+        assertTrue(survives(start + part.repeat(most) + "a" + close));
+    }
+
+    @Test
+    void longChainsAreRefusedAndNotACrash() {
+        for (String operator : List.of(" + ", " AND ", " OR ", " * ")) {
+            String most = "a" + (operator + "a").repeat(Parser.MAX_HEIGHT - 1);
+            assertTrue(survives("SELECT * FROM t WHERE " + most));
+            Outline.of(condition(most));
+            for (int more : new int[] {1, 300_000}) {
+                String text = most + (operator + "a").repeat(more);
+                var error = assertThrows(SqlException.class, () -> condition(text));
+                assertTrue(error.problem().startsWith("this expression is too long"));
+            }
+        }
+        // Each bracket holds a long chain, so neither limit alone would notice.
+        String text = "a";
+        for (int i = 0; i < 100; i++) text = "(" + text + " + a".repeat(500) + ")";
+        String nested = text;
+        assertThrows(SqlException.class, () -> condition(nested));
+    }
+
+    /** Half of Java's usual stack must be enough for the worst trees that the limits allow. */
+    @Test
+    void theLimitsLeaveStackToSpare() throws InterruptedException {
+        int nesting = Parser.MAX_NESTING;
+        for (String condition :
+                List.of(
+                        "(".repeat(nesting) + "a" + ")".repeat(nesting),
+                        "a IN (".repeat(nesting) + "a" + ")".repeat(nesting),
+                        "NOT ".repeat(nesting)
+                                + "a"
+                                + " OR a".repeat(Parser.MAX_HEIGHT - 1 - nesting),
+                        "a" + " + a".repeat(Parser.MAX_HEIGHT - 1))) {
+            var done = new boolean[1];
+            Runnable work =
+                    () -> {
+                        Statement tree = Parser.parse("SELECT * FROM t WHERE " + condition);
+                        SqlWriter.write(tree);
+                        Outline.of(tree);
+                        done[0] = true;
+                    };
+            var thread = new Thread(null, work, "small stack", 512 * 1024);
+            thread.start();
+            thread.join();
+            assertTrue(done[0], "stack overflow for " + condition.substring(0, 20));
+        }
+    }
+
+    /** Closing something has to take it off the count again. */
+    @Test
+    void manyShallowPartsAreNotDeep() {
+        for (String part : List.of("(a)", "NOT a", "a = - b", "a IN (1)")) {
+            String many = part + (" OR " + part).repeat(Parser.MAX_HEIGHT - 10);
+            assertTrue(survives("SELECT * FROM t WHERE " + many), part);
+        }
+    }
+
+    /** Length alone is no reason to refuse: only depth needs stack. */
+    @Test
+    void longStatementsAreFine() {
+        String many = "SELECT * FROM t WHERE a IN (1" + ", 1".repeat(200_000) + ")";
+        assertDoesNotThrow(() -> Parser.parse(many));
+        String rows = "INSERT INTO t VALUES (1, 'a')" + ", (1, 'a')".repeat(100_000);
+        assertEquals(100_001, ((Statement.Insert) Parser.parse(rows)).rows().size());
+        String longText = "SELECT * FROM t WHERE a = '" + "x".repeat(5_000_000);
+        assertThrows(SqlException.class, () -> Parser.parse(longText));
+        assertDoesNotThrow(() -> Parser.parse(longText + "'"));
+        String number = "SELECT * FROM t WHERE a = " + "9".repeat(100_000);
+        assertFalse(survives(number));
+        assertFalse(survives(number + ".5"));
+        assertFalse(survives("SELECT * FROM t " + "x".repeat(5_000_000)));
+    }
+}
