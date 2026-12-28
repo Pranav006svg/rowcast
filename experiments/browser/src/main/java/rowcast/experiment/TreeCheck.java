@@ -26,6 +26,7 @@ final class TreeCheck {
         var out = new ArrayList<String>();
         large(out);
         small(out);
+        inOrder(out);
         return out;
     }
 
@@ -109,6 +110,16 @@ final class TreeCheck {
         out.add("small tree: " + shape(space, tree));
         out.add("small tree split, borrow, merge, shrink, visit, node " + Arrays.toString(count));
         out.add("small tree events " + hash[0] + ", last " + last[0]);
+    }
+
+    /** Keys that only grow leave full leaves. Then the last leaf is emptied again and again. */
+    private static void inOrder(List<String> out) {
+        var space = new PageSpace(new BufferPool(new MemoryStorage(), 4, Trace.OFF), Trace.OFF);
+        var tree = BPlusTree.create(space, Trace.OFF);
+        for (int i = 0; i < KEYS; i++) tree.insert(new Value.Int(i), row(i));
+        out.add("tree in order: " + shape(space, tree));
+        for (int i = KEYS - 1; i >= KEYS / 2; i--) tree.delete(new Value.Int(i), row(i));
+        out.add("tree without its upper half: " + shape(space, tree) + ", order " + order(tree));
     }
 
     private static int kind(TraceEvent event) {

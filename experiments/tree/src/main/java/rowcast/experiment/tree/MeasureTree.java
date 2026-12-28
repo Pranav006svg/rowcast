@@ -1,6 +1,7 @@
 package rowcast.experiment.tree;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Random;
@@ -22,7 +23,8 @@ import rowcast.trace.TraceEvent;
 /**
  * Counts pages, not time, so every run gives the same numbers and the parts can run side by side.
  * The table has an id that grows with every row and a number in no particular order, and an index
- * on each. So one index gets its keys in order and the other at random.
+ * on each. So one index gets its keys in order and the other at random. Other orders are measured
+ * on an index alone.
  */
 public final class MeasureTree {
     private static final long SEED = 20261226;
@@ -53,6 +55,15 @@ public final class MeasureTree {
             parts.add(() -> building(size, "in order", inOrder(size)));
             parts.add(() -> building(size, "at random", shuffled(size)));
         }
+        for (int places : new int[] {1, 10, 100}) {
+            String how = "up to " + places + " places late";
+            parts.add(() -> building(1_000_000, how, late(1_000_000, 100, places)));
+        }
+        String few = "in order, but 1% of them up to 100 places late";
+        parts.add(() -> building(1_000_000, few, late(1_000_000, 1, 100)));
+        parts.add(() -> building(1_000_000, "from high to low", falling(1_000_000)));
+        parts.add(MeasureTree::randomAfterOrder);
+        parts.add(MeasureTree::backAndForth);
         for (int length : new int[] {10, 100, 640}) parts.add(() -> textKeys(length));
         parts.add(MeasureTree::deleting);
         parts.parallelStream().map(Supplier::get).toList().forEach(System.out::println);
@@ -72,6 +83,26 @@ public final class MeasureTree {
             numbers[j] = number;
         }
         return numbers;
+    }
+
+    private static int[] falling(int size) {
+        return IntStream.range(0, size).map(i -> size - 1 - i).toArray();
+    }
+
+    /**
+     * Keys almost in order, as when several programs take a number and then insert at their own
+     * speed: this share of the keys comes later than its turn, by at most the given places.
+     */
+    private static int[] late(int size, int percent, int places) {
+        var random = new Random(SEED);
+        long[] turns = new long[size]; // When a key comes, then the key, so sorting orders them.
+        // A key that waits comes after the one whose turn it takes: hence twice the place, plus 1.
+        for (int i = 0; i < size; i++) {
+            int wait = random.nextInt(100) < percent ? random.nextInt(places + 1) : 0;
+            turns[i] = 2L * (i + wait) + (wait > 0 ? 1 : 0) << 32 | i;
+        }
+        Arrays.sort(turns);
+        return Arrays.stream(turns).mapToInt(turn -> (int) turn).toArray();
     }
 
     private static Shop build(int size) {
@@ -181,8 +212,54 @@ public final class MeasureTree {
         }
         pool.flush();
         return String.format(
-                "inserting %,d keys %s, pool of %d: %,d reads, %,d writes",
-                size, how, POOL, counter.reads, counter.writes);
+                "inserting %,d keys %s, pool of %d: %,d reads, %,d writes; %s",
+                size, how, POOL, counter.reads, counter.writes, shape(tree));
+    }
+
+    /** Full leaves have no room for keys that come between the others later. */
+    private static String randomAfterOrder() {
+        int size = 1_000_000;
+        var counter = new Counter();
+        var pool = new BufferPool(new MemoryStorage(), POOL, counter.trace);
+        var tree = BPlusTree.create(new PageSpace(pool, Trace.OFF), Trace.OFF);
+        for (int i = 0; i < size; i++) {
+            tree.insert(new Value.Int(2L * i), new RowAddress(1 + i / 60, i % 60));
+        }
+        pool.flush();
+        var out = new StringBuilder(String.format("%n== In order first, then between%n"));
+        line(out, "1,000,000 even keys in order: %s", shape(tree));
+        int[] places = shuffled(size);
+        int added = 0;
+        for (int percent : new int[] {1, 10, 50}) {
+            for (; added < size / 100 * percent; added++) {
+                var row = new RowAddress(100_000 + added / 60, added % 60);
+                tree.insert(new Value.Int(2L * places[added] + 1), row);
+            }
+            line(out, "and %,d odd keys at random: %s", added, shape(tree));
+        }
+        return out.toString();
+    }
+
+    /** Adds the next key and takes it out again, 100 times at every filling of the last leaf. */
+    private static String backAndForth() {
+        var splits = new int[1];
+        var trace = Trace.to(event -> splits[0] += event instanceof TraceEvent.TreeSplit ? 1 : 0);
+        var pool = new BufferPool(new MemoryStorage(), POOL, Trace.OFF);
+        var tree = BPlusTree.create(new PageSpace(pool, Trace.OFF), trace);
+        for (int i = 0; i < 10_000; i++) tree.insert(new Value.Int(i), new RowAddress(1, 0));
+        int most = 0;
+        for (int i = 10_000; i < 10_500; i++) {
+            var key = new Value.Int(i);
+            var row = new RowAddress(1, 0);
+            splits[0] = 0;
+            for (int round = 0; round < 100; round++) {
+                tree.insert(key, row);
+                tree.delete(key, row);
+            }
+            most = Math.max(most, splits[0]);
+            tree.insert(key, row);
+        }
+        return "adding the next key and deleting it, 100 times: at most " + most + " splits";
     }
 
     private static String textKeys(int length) {

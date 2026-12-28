@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.Set;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -100,6 +101,7 @@ class BPlusTreeTest {
      * give the same answers as a sorted map. The pool holds 8 pages. The tree grows and shrinks
      * five times and the file is closed and opened again twenty times.
      */
+    @Tag("slow") // So that breakTree can try the quick tests first.
     @Test
     void aMillionRandomOperationsMatchASortedMap() {
         var random = new Random(SEED);

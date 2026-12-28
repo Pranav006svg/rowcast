@@ -35,17 +35,20 @@ public final class TreeExample {
         int root = tree.root();
         nodes.put(root, new TraceEvent.TreeNode(root, root, 0, List.of(), List.of(), 0));
 
-        for (int key : new int[] {10, 20, 30, 40, 50, 60, 70, 80, 90, 100}) {
-            tree.insert(new Value.Int(key), new RowAddress(1, key));
-            show("INSERT " + key, root);
-        }
+        for (int key = 10; key <= 130; key += 10) insert(tree, key);
         System.out.println("LOOK UP 70 gives " + tree.find(new Value.Int(70)));
         show(null, root);
-        for (int key : new int[] {100, 90, 80, 70}) {
+        insert(tree, 55); // Not the highest key, so this leaf is cut in the middle.
+        for (int key : new int[] {130, 120, 110, 100}) {
             tree.delete(new Value.Int(key), new RowAddress(1, key));
             show("DELETE " + key, root);
         }
         TreeChecker.check(tree);
+    }
+
+    private void insert(BPlusTree tree, int key) {
+        tree.insert(new Value.Int(key), new RowAddress(1, key));
+        show("INSERT " + key, tree.root());
     }
 
     private void follow(TraceEvent event) {
