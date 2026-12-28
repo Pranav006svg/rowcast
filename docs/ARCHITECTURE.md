@@ -50,6 +50,49 @@ Every layer emits trace events. The website is a player for those events.
 
 **Cost-based planner.** Dynamic programming over join orders for small queries, a greedy method beyond that.
 
+## Reading SQL
+
+```
+SELECT name FROM students WHERE age > 18 OR city = 'Chennai' AND active = true
+
+SELECT
+├─ column name
+├─ name students
+└─ WHERE
+   └─ OR
+      ├─ >
+      │  ├─ column age
+      │  └─ 18
+      └─ AND
+         ├─ =
+         │  ├─ column city
+         │  └─ 'Chennai'
+         └─ =
+            ├─ column active
+            └─ TRUE
+```
+
+The text is first cut into tokens: words, numbers, texts and signs. The parser then builds a tree from them. It is written by hand, with one method for each kind of thing.
+
+**Precedence is who calls whom.** The methods for expressions call each other from the loosest operator to the tightest: `OR`, `AND`, `NOT`, comparisons, plus and minus, times, a minus sign, and last a single value or a bracket. `or()` asks `and()` for each of its sides, so an `AND` is complete before the `OR` gets it. A bracket starts again at the top. Brackets are not in the tree, because its shape already says what they said.
+
+**One token at a time.** The next token always decides what to do, so the parser never goes back and tries again. An error is therefore always about the first token that cannot be right.
+
+**Errors say what would have been right.** Each time the parser looks for a token and does not find it, it writes that down, and forgets the list when it moves on. At an error, the list is the "expected" part of the message. A misspelled word is compared only with the words on that list, so `FORM` suggests `FROM` where a `FROM` can stand, and nothing where it cannot.
+
+**Everything knows its place.** Each token and each part of the tree has its start and end in the text, counted as JavaScript counts, so the website can highlight it. A part's own brackets are not included.
+
+**Limits.** Each bracket, `NOT` or minus sign makes the methods call each other once more, and Java's stack is limited. More than 200 inside each other are refused, and so are more than 399 operators in a row. A list after `IN` or `VALUES` can have any length.
+
+**Only the form is checked here.** Whether a table or column exists, and whether a comparison of these types makes sense, is the binder's job.
+
+Rejected:
+
+- *A parser generator*, such as ANTLR. It would be a library in the engine, its messages are hard to make friendly, and writing the parser is part of the point.
+- *One method with a table of precedence numbers.* It is shorter, but the rules are easier to follow as methods, and `BETWEEN 1 AND 2` needs its own code either way.
+- *Going on after an error to find more.* The first message is exact. Later ones are often only results of the first.
+- *`1 < x < 5`.* MySQL accepts it and compares true or false with 5. Rowcast refuses it and says why.
+
 ## Inside a page
 
 ```
@@ -198,12 +241,15 @@ A small local model turns a question into SQL. The engine parses it, checks it a
 
 `CREATE TABLE`, `CREATE INDEX`, `INSERT`, `UPDATE`, `DELETE`, `SELECT` with `WHERE`, `JOIN`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `BEGIN`, `COMMIT`, `ROLLBACK`, `EXPLAIN`. Types: integer, decimal, text, boolean, date, null.
 
+The parser reads `CREATE TABLE`, `CREATE INDEX` on one column, `INSERT` and `SELECT` from one table with `WHERE`, `ORDER BY` and `LIMIT` today. The rest is not built yet. Names that need it stand in double quotes, and texts in single quotes. MySQL normally takes both for texts.
+
 Not planned: views, triggers, stored procedures, foreign-key cascades, users and permissions, replication.
 
 ## How it is checked
 
 - Random operations on the B+ tree compared with a sorted map.
-- Random queries compared with SQLite.
+- Random statements written from a tree and parsed again, which must give the same tree; random and damaged text, which must give a tree or a clean error; and [SQLite asked](../bench/results/2026-12-28-parser.md) whether it groups operators in the same way.
+- Random queries compared with SQLite (not built yet).
 - The public `sqllogictest` suite, with skipped cases counted by reason.
 - Repeated kills during writes, then a check that every confirmed commit survived and no unfinished one can be seen.
 - A fake disk that loses writes that were not flushed and leaves pages half written, as a power cut can. Killing the program alone does not test this.
