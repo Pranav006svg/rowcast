@@ -175,6 +175,7 @@ public final class BPlusTree {
     /** Puts an entry into the node at this depth of the path, and splits the node if it is full. */
     private void put(List<Step> path, int depth, int at, byte[] entry) {
         Node full;
+        boolean highest;
         try (var pinned = pin(path.get(depth).page())) {
             Page page = pinned.page();
             if (size.hasRoom(page, entry)) {
@@ -190,18 +191,21 @@ public final class BPlusTree {
                 return;
             }
             full = Node.copyOf(page);
+            highest = isLastLeaf(page) && at == page.slotCount();
         }
         full.entries.add(at, entry);
-        split(path, depth, full);
+        // Keys that only grow never come back to this leaf. So it stays full, and the new key
+        // starts the next leaf alone.
+        split(path, depth, full, highest ? at : size.cut(full.level, full.entries));
     }
 
-    private void split(List<Step> path, int depth, Node full) {
+    private void split(List<Step> path, int depth, Node full, int cut) {
         boolean isRoot = depth == 0;
         var left = new Node(isRoot ? takePage() : full.page, full.level);
         var right = new Node(takePage(), full.level);
         left.link = full.link;
         right.next = full.next;
-        byte[] separator = share(full.entries, left, right);
+        byte[] separator = share(full.entries, cut, left, right);
         if (trace.on()) {
             trace.emit(
                     new TraceEvent.TreeSplit(
@@ -220,16 +224,14 @@ public final class BPlusTree {
         }
     }
 
-    /** Shares entries between two neighbours and returns the key that separates them. */
-    private byte[] share(List<byte[]> entries, Node left, Node right) {
+    /** Cuts entries into two neighbours and returns the key that separates them. */
+    private static byte[] share(List<byte[]> entries, int cut, Node left, Node right) {
         if (left.level == 0) {
-            int cut = size.cutLeaf(entries);
             left.entries = entries.subList(0, cut);
             right.entries = entries.subList(cut, entries.size());
             left.next = right.page;
             return Entry.between(left.entries.getLast(), right.entries.getFirst());
         }
-        int cut = size.cutInner(entries);
         byte[] middle = entries.get(cut);
         left.entries = entries.subList(0, cut);
         right.entries = entries.subList(cut + 1, entries.size());
@@ -243,8 +245,9 @@ public final class BPlusTree {
     private void refill(List<Step> path, int depth) {
         try (var pinned = pin(path.get(depth).page())) {
             Page page = pinned.page();
-            boolean needsHelp =
-                    depth == 0 ? page.level() > 0 && page.slotCount() == 0 : size.tooEmpty(page);
+            if (depth == 0 && page.level() == 0) return; // The only leaf may even be empty.
+            boolean empty = page.slotCount() == 0;
+            boolean needsHelp = depth == 0 || isLastLeaf(page) ? empty : size.tooEmpty(page);
             if (!needsHelp) return;
         }
         if (depth == 0) {
@@ -286,7 +289,7 @@ public final class BPlusTree {
 
     private byte[] borrow(Node left, Node right, List<byte[]> together) {
         int before = left.entries.size();
-        byte[] separator = share(together, left, right);
+        byte[] separator = share(together, size.cut(left.level, together), left, right);
         if (trace.on()) {
             int moved = left.entries.size() - before;
             int from = moved > 0 ? right.page : left.page;
@@ -319,6 +322,14 @@ public final class BPlusTree {
     }
 
     // Pages
+
+    /**
+     * The last leaf may be nearly empty, because a new highest key starts it alone. No other leaf
+     * may: the last one only gets a leaf to its right when it is full.
+     */
+    private static boolean isLastLeaf(Page page) {
+        return page.level() == 0 && page.next() == 0;
+    }
 
     PinnedPage pin(int page) {
         return space.pin(page, PageType.TREE, root);

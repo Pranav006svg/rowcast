@@ -10,7 +10,7 @@ import rowcast.storage.Page;
  *
  * <p>The numbers fit together. The longest key takes less than a sixth of a page, and a node may
  * not be less than a third full. So a cut close to the middle always leaves two nodes that are full
- * enough.
+ * enough. The last leaf may hold less; {@link BPlusTree} and {@link TreeChecker} know about that.
  */
 final class NodeSize {
     static final int BY_BYTES = 0;
@@ -57,8 +57,13 @@ final class NodeSize {
         return of(entries) <= capacity;
     }
 
+    /** Where to cut entries that do not fit into one node, close to the middle. */
+    int cut(int level, List<byte[]> entries) {
+        return level == 0 ? cutLeaf(entries) : cutInner(entries);
+    }
+
     /** How many entries of a leaf go to the left, so that both halves are as equal as they can. */
-    int cutLeaf(List<byte[]> entries) {
+    private int cutLeaf(List<byte[]> entries) {
         int total = of(entries);
         int left = 0;
         int cut = 0;
@@ -72,7 +77,7 @@ final class NodeSize {
     }
 
     /** Which entry of a node above the leaves moves up: the one that lies across the middle. */
-    int cutInner(List<byte[]> entries) {
+    private int cutInner(List<byte[]> entries) {
         int total = of(entries);
         int left = 0;
         int cut = 0;

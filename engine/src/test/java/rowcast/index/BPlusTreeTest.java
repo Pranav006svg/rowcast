@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -56,10 +57,12 @@ class BPlusTreeTest {
     private static final class Counts {
         final Map<String, Integer> seen = new HashMap<>();
         private boolean borrowed;
+        private int newPage;
 
         void add(TraceEvent event) {
             switch (event) {
                 case TraceEvent.TreeSplit split -> {
+                    newPage = split.right();
                     count(split.page() == split.tree() ? "root split" : "split");
                     if (borrowed) count("split because of a borrow");
                 }
@@ -69,6 +72,12 @@ class BPlusTreeTest {
                 }
                 case TraceEvent.TreeMerge merge -> count("merge");
                 case TraceEvent.TreeShrink shrink -> count("shrink");
+                case TraceEvent.TreeNode node -> {
+                    if (node.page() == newPage && node.level() == 0 && node.keys().size() == 1) {
+                        count("split at the end");
+                    }
+                    newPage = 0;
+                }
                 default -> {}
             }
         }
@@ -134,7 +143,7 @@ class BPlusTreeTest {
                         + highest
                         + ", "
                         + counts.seen);
-        counts.require("split", "root split", "borrow", "merge", "shrink");
+        counts.require("split", "split at the end", "root split", "borrow", "merge", "shrink");
         assertTrue(highest >= 3, "the tree never had a level between root and leaves");
     }
 
@@ -145,14 +154,16 @@ class BPlusTreeTest {
         if (action < insert) {
             // Sometimes a pair that is already there.
             var old = action == 0 && model.size() > 0 ? model.any(random) : null;
-            Value key = old != null ? old.key() : TreeModel.randomKey(random);
+            // And sometimes a new highest key, as an id that grows with every row would be.
+            Value fresh = action % 10 == 1 ? above(model.highest()) : TreeModel.randomKey(random);
+            Value key = old != null ? old.key() : fresh;
             var row =
                     old != null
                             ? old.row()
                             : new RowAddress(random.nextInt(1, 1_000_000), random.nextInt(300));
             assertEquals(model.insert(key, row), tree.insert(key, row));
         } else if (action < delete && model.size() > 0) {
-            var pair = model.removeAny(random);
+            var pair = action % 10 == 1 ? model.removeHighest() : model.removeAny(random);
             assertTrue(tree.delete(writtenDifferently(pair.key()), pair.row()));
             if (action % 8 == 0) assertFalse(tree.delete(pair.key(), pair.row()));
         } else if (action < 98) {
@@ -163,6 +174,14 @@ class BPlusTreeTest {
             var range = randomRange(random);
             assertEquals(model.scan(range, 300), TreeModel.scan(tree, range, 300));
         }
+    }
+
+    /** Dates sort after all other kinds. */
+    private static Value above(Value highest) {
+        return new Value.Date(
+                highest instanceof Value.Date(LocalDate day)
+                        ? day.plusDays(1)
+                        : LocalDate.ofEpochDay(0));
     }
 
     /** 1.5 becomes 1.50, which must be the same key. */
@@ -197,8 +216,179 @@ class BPlusTreeTest {
             highest = Math.max(highest, check(space, tree, model).height());
             assertEquals(List.of(), pool.pinnedPages());
         }
-        counts.require("split", "root split", "borrow", "merge", "shrink");
+        counts.require("split", "split at the end", "root split", "borrow", "merge", "shrink");
         assertTrue(highest >= 4, "height only reached " + highest);
+    }
+
+    // The last leaf: it may be nearly empty, so that keys in order leave full leaves behind
+
+    /** All leaves from left to right, such as "[10 20 30] [40]". Checks the tree as well. */
+    private static String leaves(BPlusTree tree) {
+        TreeChecker.check(tree);
+        Node node = tree.read(tree.root());
+        while (node.level > 0) node = tree.read(node.link);
+        var text = new StringBuilder();
+        while (true) {
+            var keys = new ArrayList<String>();
+            for (byte[] entry : node.entries) keys.add(KeyFormat.describe(Entry.key(entry)));
+            text.append("[").append(String.join(" ", keys)).append("]");
+            if (node.next == 0) return text.toString();
+            text.append(" ");
+            node = tree.read(node.next);
+        }
+    }
+
+    private BPlusTree threeKeysPerNode(int... keys) {
+        var tree = BPlusTree.create(space, 3, Trace.OFF);
+        for (int key : keys) tree.insert(number(key), row(key));
+        return tree;
+    }
+
+    private static void delete(BPlusTree tree, int... keys) {
+        for (int key : keys) assertTrue(tree.delete(number(key), row(key)));
+    }
+
+    @Test
+    void keysInOrderLeaveFullLeaves() {
+        assertEquals("[10 20 30] [40]", leaves(threeKeysPerNode(10, 20, 30, 40)));
+        assertEquals(
+                "[10 20 30] [40 50 60] [70 80 90] [100]",
+                leaves(threeKeysPerNode(10, 20, 30, 40, 50, 60, 70, 80, 90, 100)));
+
+        // With whole pages: 213 integers fit into a leaf.
+        var tree = BPlusTree.create(space, Trace.OFF);
+        for (int i = 0; i < 10 * 213 + 1; i++) tree.insert(number(i), row(i));
+        var report = TreeChecker.check(tree);
+        assertEquals(11, report.leaves());
+        assertEquals(12, report.pages().size());
+    }
+
+    /** Rows with one key are ordered by address, so rows of a growing table are in order too. */
+    @Test
+    void equalKeysInOrderLeaveFullLeaves() {
+        var tree = BPlusTree.create(space, 3, Trace.OFF);
+        for (int i = 1; i <= 7; i++) tree.insert(number(5), row(i));
+        assertEquals("[5 5 5] [5 5 5] [5]", leaves(tree));
+    }
+
+    @Test
+    void onlyTheHighestKeyOfTheLastLeafStartsANewOne() {
+        var tree = threeKeysPerNode(10, 20, 30, 40, 50, 60);
+        assertEquals("[10 20 30] [40 50 60]", leaves(tree));
+        tree.insert(number(35), row(35)); // Below 40, so it is the highest of the first leaf.
+        assertEquals("[10 20] [30 35] [40 50 60]", leaves(tree));
+        tree.insert(number(45), row(45)); // In the middle of the full last leaf.
+        assertEquals("[10 20] [30 35] [40 45] [50 60]", leaves(tree));
+        tree.insert(number(36), row(36));
+        tree.insert(number(37), row(37)); // The highest of a full leaf again, but not the last.
+        assertEquals("[10 20] [30 35] [36 37] [40 45] [50 60]", leaves(tree));
+    }
+
+    @Test
+    void theLastLeafIsLeftAloneUntilItIsEmpty() {
+        var tree = threeKeysPerNode(10, 20, 30, 40, 50, 60);
+        delete(tree, 60, 50);
+        assertEquals("[10 20 30] [40]", leaves(tree));
+        int before = space.freePages().size();
+        delete(tree, 40);
+        assertEquals("[10 20 30]", leaves(tree)); // Now this one is the last.
+        assertTrue(space.freePages().size() > before);
+        tree.insert(number(40), row(40));
+        assertEquals("[10 20 30] [40]", leaves(tree));
+
+        // After deletes there is room, so the highest key does not start a new leaf.
+        tree.insert(number(50), row(50));
+        tree.insert(number(60), row(60));
+        delete(tree, 50);
+        tree.insert(number(70), row(70));
+        assertEquals("[10 20 30] [40 60 70]", leaves(tree));
+        tree.insert(number(80), row(80));
+        assertEquals("[10 20 30] [40 60 70] [80]", leaves(tree));
+    }
+
+    @Test
+    void aNeighbourThatIsTooEmptyUsesTheLastLeaf() {
+        var tree = threeKeysPerNode(10, 20, 30, 40, 50, 60);
+        delete(tree, 10, 20); // Four keys are left, too many for one leaf.
+        assertEquals("[30 40] [50 60]", leaves(tree));
+        delete(tree, 60, 40); // The last leaf has one key, and now its neighbour as well.
+        assertEquals("[30 50]", leaves(tree));
+    }
+
+    /** Down to nothing from the right and up again, for every size of node. */
+    @ParameterizedTest
+    @ValueSource(ints = {0, 3, 4, 5, 6})
+    void theRightEdgeFollowsTheRulesAfterEveryStep(int maxKeys) {
+        var random = new Random(SEED + maxKeys);
+        var model = new TreeModel();
+        var counts = new Counts();
+        var trace = Trace.to(counts::add);
+        var tree =
+                maxKeys == 0
+                        ? BPlusTree.create(space, trace)
+                        : BPlusTree.create(space, maxKeys, trace);
+        long highest = 1_000_000;
+        for (int step = 0; step < 6_000; step++) {
+            boolean growing = step / 1_000 % 2 == 0;
+            int action = random.nextInt(100);
+            if (model.size() == 0 || action < (growing ? 70 : 15)) {
+                highest += random.nextInt(1, 20);
+                insert(tree, model, highest, random, step);
+            } else if (action < 85) {
+                var pair = model.removeHighest();
+                assertTrue(tree.delete(pair.key(), pair.row()));
+            } else if (action < 95) {
+                // A little below the highest: late, as from a slower transaction.
+                insert(tree, model, highest - random.nextInt(100), random, step);
+            } else {
+                var pair = model.removeAny(random);
+                assertTrue(tree.delete(pair.key(), pair.row()));
+            }
+            check(space, tree, model);
+        }
+        assertEquals(model.scan(KeyRange.all(), 9_999), scan(tree, KeyRange.all()));
+        counts.require("split", "split at the end", "root split", "borrow", "merge", "shrink");
+        while (model.size() > 0) {
+            var pair = model.removeHighest();
+            assertTrue(tree.delete(pair.key(), pair.row()));
+            check(space, tree, model);
+        }
+        assertEquals(List.of(tree.root()), TreeChecker.check(tree).pages());
+    }
+
+    /** Text of very different lengths, so that a leaf counted in bytes is full at any size. */
+    private static void insert(
+            BPlusTree tree, TreeModel model, long number, Random random, int step) {
+        var key = new Value.Text(number + "x".repeat(random.nextInt(4) * 200));
+        assertEquals(model.insert(key, row(step)), tree.insert(key, row(step)));
+    }
+
+    /** A checker that is too kind would hide every mistake in the tree. */
+    @Test
+    void theCheckerAllowsANearlyEmptyLeafOnlyAtTheEnd() {
+        var tree = BPlusTree.create(space, Trace.OFF);
+        for (int i = 0; i < 3 * 213; i++) tree.insert(number(i), row(i));
+        Node root = tree.read(tree.root());
+        assertEquals(2, root.entries.size());
+
+        keepFirst(tree, root.child(2), 1);
+        TreeChecker.check(tree);
+        keepFirst(tree, root.child(2), 0);
+        assertThrows(IllegalStateException.class, () -> TreeChecker.check(tree));
+
+        var other = BPlusTree.create(space, Trace.OFF);
+        for (int i = 0; i < 3 * 213; i++) other.insert(number(i), row(i));
+        keepFirst(other, other.read(other.root()).child(1), 60);
+        assertThrows(IllegalStateException.class, () -> TreeChecker.check(other));
+    }
+
+    /** Empties a leaf without telling the tree. */
+    private static void keepFirst(BPlusTree tree, int leaf, int entries) {
+        try (var pinned = tree.pin(leaf)) {
+            var page = pinned.page();
+            while (page.slotCount() > entries) page.removeAt(page.slotCount() - 1);
+            pinned.markDirty();
+        }
     }
 
     @Test

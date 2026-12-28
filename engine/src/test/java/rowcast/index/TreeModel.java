@@ -3,13 +3,11 @@ package rowcast.index;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.NavigableMap;
 import java.util.Random;
 import java.util.TreeMap;
-import java.util.TreeSet;
 import rowcast.row.RowAddress;
 import rowcast.row.Value;
 
@@ -24,7 +22,10 @@ final class TreeModel {
     private static final Comparator<RowAddress> BY_ADDRESS =
             Comparator.comparingInt(RowAddress::page).thenComparingInt(RowAddress::slot);
 
-    final NavigableMap<Value, TreeSet<RowAddress>> rows = new TreeMap<>(BY_VALUE);
+    /** For each key its rows, and where each pair is in the list below. */
+    private final NavigableMap<Value, NavigableMap<RowAddress, Integer>> rows =
+            new TreeMap<>(BY_VALUE);
+
     private final List<Pair> pairs = new ArrayList<>(); // To pick one at random quickly.
 
     private static int compare(Value a, Value b) {
@@ -34,13 +35,20 @@ final class TreeModel {
             case Value.Int(long number) -> Long.compare(number, ((Value.Int) b).value());
             case Value.Decimal(BigDecimal number) -> number.compareTo(((Value.Decimal) b).value());
             // By character number. String.compareTo would put an emoji before some other letters.
-            case Value.Text(String text) ->
-                    Arrays.compare(
-                            text.codePoints().toArray(),
-                            ((Value.Text) b).value().codePoints().toArray());
+            case Value.Text(String text) -> compare(text, ((Value.Text) b).value());
             case Value.Bool(boolean yes) -> Boolean.compare(yes, ((Value.Bool) b).value());
             case Value.Date(LocalDate day) -> day.compareTo(((Value.Date) b).value());
         };
+    }
+
+    private static int compare(String a, String b) {
+        int at = 0;
+        while (at < a.length() && at < b.length()) {
+            int order = Integer.compare(a.codePointAt(at), b.codePointAt(at));
+            if (order != 0) return order;
+            at += Character.charCount(a.codePointAt(at));
+        }
+        return Integer.compare(a.length(), b.length());
     }
 
     private static int kind(Value value) {
@@ -59,7 +67,8 @@ final class TreeModel {
     }
 
     boolean insert(Value key, RowAddress row) {
-        if (!rows.computeIfAbsent(key, k -> new TreeSet<>(BY_ADDRESS)).add(row)) return false;
+        var same = rows.computeIfAbsent(key, k -> new TreeMap<>(BY_ADDRESS));
+        if (same.putIfAbsent(row, pairs.size()) != null) return false;
         pairs.add(new Pair(key, row));
         return true;
     }
@@ -69,10 +78,26 @@ final class TreeModel {
     }
 
     Pair removeAny(Random random) {
-        int at = random.nextInt(pairs.size());
+        return remove(random.nextInt(pairs.size()));
+    }
+
+    /** The highest key, or null if there is none. */
+    Value highest() {
+        return rows.isEmpty() ? null : rows.lastKey();
+    }
+
+    /** The last pair in the order of the tree, so it comes out of the last leaf. */
+    Pair removeHighest() {
+        return remove(rows.lastEntry().getValue().lastEntry().getValue());
+    }
+
+    private Pair remove(int at) {
         Pair pair = pairs.get(at);
-        pairs.set(at, pairs.getLast());
-        pairs.removeLast();
+        Pair last = pairs.removeLast();
+        if (at < pairs.size()) {
+            pairs.set(at, last);
+            rows.get(last.key).put(last.row, at);
+        }
         var same = rows.get(pair.key);
         same.remove(pair.row);
         if (same.isEmpty()) rows.remove(pair.key);
@@ -80,7 +105,7 @@ final class TreeModel {
     }
 
     List<RowAddress> find(Value key) {
-        return rows.containsKey(key) ? List.copyOf(rows.get(key)) : List.of();
+        return rows.containsKey(key) ? List.copyOf(rows.get(key).keySet()) : List.of();
     }
 
     /** The first rows of a range, up to a limit. */
@@ -98,7 +123,7 @@ final class TreeModel {
         }
         var found = new ArrayList<RowAddress>();
         for (var same : part.values()) {
-            for (var row : same) {
+            for (var row : same.keySet()) {
                 if (found.size() == limit) return found;
                 found.add(row);
             }

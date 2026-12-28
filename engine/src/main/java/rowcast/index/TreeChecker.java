@@ -9,9 +9,10 @@ import rowcast.storage.Page;
  * searches, so wrong results alone would show the damage late or never.
  *
  * <p>The rules: keys are in order inside every node and stay between the keys above it; all leaves
- * are equally deep; every node except the root is full enough; the links run through all leaves
- * from left to right; and no page is used twice. Whether pages were lost is for {@link
- * rowcast.storage.PageSpace#checkEveryPageIsUsedOnce}, which needs the pages listed here.
+ * are equally deep; every node is at least a third full, except the root and the last leaf, which
+ * must only hold a key; the links run through all leaves from left to right; and no page is used
+ * twice. Whether pages were lost is for {@link rowcast.storage.PageSpace#checkEveryPageIsUsedOnce},
+ * which needs the pages listed here.
  */
 public final class TreeChecker {
     /** What the tree looks like. Fill is the part of the pages that is not free space. */
@@ -48,7 +49,10 @@ public final class TreeChecker {
             used = Page.CAPACITY - page.freeSpace();
             require(node.level == level, id, "is on level " + node.level + ", not " + level);
             boolean isRoot = id == tree.root();
-            require(isRoot || !tree.size().tooEmpty(page), id, "is too empty: " + used + " bytes");
+            // Found by its place in the tree, not by its link, which could be wrong.
+            boolean isLastLeaf = level == 0 && high == null;
+            boolean tooEmpty = isLastLeaf ? page.slotCount() == 0 : tree.size().tooEmpty(page);
+            require(isRoot || !tooEmpty, id, "is too empty: " + used + " bytes");
         }
         // Levels go down by one each time, so a circle of pages cannot keep this going forever.
         pages.add(id);
