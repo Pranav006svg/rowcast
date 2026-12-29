@@ -165,39 +165,41 @@ final class Binder {
                 yield new Formula.Arithmetic(operator, left, right, type, Place.of(sql, binary));
             }
             default -> {
-                Formula left = bind(binary.left());
-                Formula right = bind(binary.right());
-                left = like(right, left, binary.left());
-                right = like(left, right, binary.right());
-                checkComparable(binary.left(), left, binary.right(), right);
-                yield new Formula.Compare(operator, left, right);
+                List<Formula> sides = comparable(List.of(binary.left(), binary.right()));
+                yield new Formula.Compare(operator, sides.get(0), sides.get(1));
             }
         };
     }
 
     private Formula in(Expression.In in) {
-        Formula value = bind(in.operand());
-        var choices = new ArrayList<Formula>();
-        for (Expression choice : in.choices()) {
-            Formula bound = like(value, bind(choice), choice);
-            checkComparable(in.operand(), value, choice, bound);
-            choices.add(bound);
-        }
-        return new Formula.In(value, choices, in.negated());
+        List<Formula> all = comparable(in.children());
+        return new Formula.In(all.getFirst(), all.subList(1, all.size()), in.negated());
     }
 
     private Formula between(Expression.Between between) {
-        Formula value = bind(between.operand());
-        Formula low = like(value, bind(between.low()), between.low());
-        Formula high = like(value, bind(between.high()), between.high());
-        checkComparable(between.operand(), value, between.low(), low);
-        checkComparable(between.operand(), value, between.high(), high);
-        return new Formula.Between(value, low, high, between.negated());
+        List<Formula> all = comparable(between.children());
+        return new Formula.Between(all.get(0), all.get(1), all.get(2), between.negated());
     }
 
-    /** If the other side is a date and this one a written text, reads the text as a date. */
-    private Formula like(Formula other, Formula formula, Expression written) {
-        return other.type() == ColumnType.DATE ? asDate(formula, written) : formula;
+    /**
+     * Binds expressions of which the first is compared with each of the others. If one of them is a
+     * date, written texts are read as dates, on whichever side they stand.
+     */
+    private List<Formula> comparable(List<Expression> expressions) {
+        var all = new ArrayList<Formula>();
+        boolean dates = false;
+        for (Expression expression : expressions) {
+            Formula formula = bind(expression);
+            all.add(formula);
+            dates |= formula.type() == ColumnType.DATE;
+        }
+        for (int i = 0; dates && i < all.size(); i++) {
+            all.set(i, asDate(all.get(i), expressions.get(i)));
+        }
+        for (int i = 1; i < all.size(); i++) {
+            checkComparable(expressions.getFirst(), all.getFirst(), expressions.get(i), all.get(i));
+        }
+        return all;
     }
 
     /** Only a written text can become a date. A text column stays what it is. */

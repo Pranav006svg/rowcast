@@ -143,6 +143,8 @@ class DatabaseTest {
                 "'2005-01-01' < born               | 1 2",
                 "born BETWEEN '2001-01-01' AND '2006-12-31' | 1 4",
                 "born IN ('2009-01-31', '2001-12-29')       | 2 4",
+                "'2009-01-31' IN (born, '2001-12-29')       | 2",
+                "'2008-01-31' BETWEEN born AND '2026-12-29' | 1 4",
                 "city = 'chennai'                  | ~~", // Capitals matter in texts.
                 "city < 'D'                        | 1 3",
                 "age / 0 IS NULL                   | 1 2 3 4",
