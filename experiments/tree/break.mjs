@@ -68,7 +68,7 @@ const mistakes = [
 
 await tryMistakes({
   out: "experiments/tree/build/broken",
-  testClass: "rowcast.index.BPlusTreeTest",
+  testClasses: ["rowcast.index.BPlusTreeTest"],
   libraries: process.argv[2],
   mistakes,
 });

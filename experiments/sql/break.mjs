@@ -39,6 +39,12 @@ const mistakes = [
     "new Statement.Insert(table, columns, rows,", "new Statement.Insert(table, List.of(), rows,"],
   ["tree: the lowest whole number is refused", parser,
     'if (token.kind() == Kind.NUMBER) return number("-", start);', ""],
+  ["tree: NOT NULL is read and forgotten", parser,
+    "new NewColumn(name, type, notNull,", "new NewColumn(name, type, false,"],
+  ["tree: the WHERE of a DELETE is forgotten", parser,
+    "new Statement.Delete(table, where,", "new Statement.Delete(table, null,"],
+  ["tree: only the last SET counts", parser,
+    "assignments.add(node(", "assignments.clear();\n            assignments.add(node("],
   ["end: words after the statement are ignored", parser, "parser.end();", ""],
   ["place: an operator starts at its left side, without the bracket", parser,
     "return node(new Binary(operator, left, right, spanFrom(start)));",
@@ -57,7 +63,9 @@ const mistakes = [
   ["errors: the ^ is one place too far right", error, '.append("^")', '.append(" ^")'],
   ["errors: a Windows line end counts as two lines", error,
     "return c == '\\n' || (c == '\\r' && !windows);", "return c == '\\n' || c == '\\r';"],
-  ["errors: half an emoji is sent back", error, "!half && ", ""],
+  ["errors: half an emoji is sent back", "rowcast/sql/Letters.java", "if (half || ", "if ("],
+  ["errors: a command to the terminal is sent back", "rowcast/sql/Letters.java",
+    "!Character.isISOControl(letter)", "true"],
   ["errors: swapped letters are not recognised", "rowcast/sql/Spelling.java",
     "if (swapped) least", "if (false) least"],
   ["tokens: '' ends the text", tokenizer,
@@ -78,7 +86,7 @@ const mistakes = [
 
 await tryMistakes({
   out: "experiments/sql/build/broken",
-  testClass: "rowcast.sql.ParserTest",
+  testClasses: ["rowcast.sql.ParserTest"],
   libraries: process.argv[2],
   mistakes,
 });

@@ -12,6 +12,7 @@ dependencies {
     testLibraries(platform("org.junit:junit-bom:6.1.3"))
     testLibraries("org.junit.jupiter:junit-jupiter")
     testLibraries("org.junit.platform:junit-platform-console")
+    testLibraries("org.xerial:sqlite-jdbc:3.55.0.0")
 }
 
 tasks.register<JavaExec>("parseExample") {
@@ -35,6 +36,14 @@ tasks.register<Exec>("precedenceCheck") {
     group = "verification"
     dependsOn(randomConditions)
     commandLine("node", "precedence.mjs")
+}
+
+tasks.register<Exec>("breakQueries") {
+    description = "Puts mistakes into a copy of the query engine and fails if the tests miss one."
+    group = "verification"
+    dependsOn(":engine:testClasses")
+    workingDir = rootDir
+    commandLine("node", "experiments/sql/break-queries.mjs", testLibraries.asPath)
 }
 
 tasks.register<Exec>("breakParser") {
