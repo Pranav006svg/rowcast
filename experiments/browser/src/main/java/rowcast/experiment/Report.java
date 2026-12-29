@@ -43,6 +43,7 @@ final class Report {
         for (String result : EngineCheck.results()) line(out, result);
         for (String result : TreeCheck.results()) line(out, result);
         for (String result : SqlCheck.results()) line(out, result);
+        for (String result : QueryCheck.results()) line(out, result);
         return out.toString();
     }
 
