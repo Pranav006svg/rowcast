@@ -60,7 +60,7 @@ const mistakes = [
   ["errors: expected words are kept from earlier", parser, "expected.clear();", ""],
   ["errors: 1 < x < 5 is not explained", parser, "if (startsComparison()) {", "if (false) {"],
   ["errors: a tab moves the ^", error, "letter == '\\t' ? \"\\t\" : ", ""],
-  ["errors: the ^ is one place too far right", error, '.append("^")', '.append(" ^")'],
+  ["errors: the ^ is one place too far right", error, '+ "^";', '+ " ^";'],
   ["errors: a Windows line end counts as two lines", error,
     "return c == '\\n' || (c == '\\r' && !windows);", "return c == '\\n' || c == '\\r';"],
   ["errors: half an emoji is sent back", "rowcast/sql/Letters.java", "if (half || ", "if ("],
