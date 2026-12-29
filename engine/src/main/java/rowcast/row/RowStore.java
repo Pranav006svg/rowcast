@@ -3,7 +3,6 @@ package rowcast.row;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiConsumer;
-import rowcast.storage.Page;
 import rowcast.storage.PageSpace;
 import rowcast.storage.PageType;
 import rowcast.storage.PinnedPage;
@@ -18,6 +17,9 @@ import rowcast.trace.TraceEvent;
  * <p>Holds at most one page at a time, so it works with any pool.
  */
 public final class RowStore {
+    /** Who creates and deletes rows until there are transactions. Any number that has finished. */
+    public static final long NO_TRANSACTIONS_YET = 1;
+
     private final PageSpace space;
     private final int firstPage;
     private final Trace trace;
@@ -44,8 +46,13 @@ public final class RowStore {
         return firstPage;
     }
 
-    private PinnedPage pin(int page) {
+    PinnedPage pin(int page) {
         return space.pin(page, PageType.ROWS, firstPage);
+    }
+
+    /** Fails if a row with these values would not fit into a page. Stores nothing. */
+    public static void checkSize(List<Value> values) {
+        RowFormat.encode(new Row(NO_TRANSACTIONS_YET, 0, values));
     }
 
     public RowAddress insert(long transaction, List<Value> values) {
@@ -109,25 +116,12 @@ public final class RowStore {
 
     /** Visits every row, page by page, including rows marked as deleted. */
     public void forEach(BiConsumer<RowAddress, Row> visitor) {
-        // The rows of a page are copied out and the page released before the visitor sees them. It
-        // may then call this store, take its time or fail, without holding a page in memory.
-        var addresses = new ArrayList<RowAddress>();
-        var rows = new ArrayList<Row>();
-        int next;
-        for (int id = firstPage; id != 0; id = next) {
-            addresses.clear();
-            rows.clear();
-            try (var pinned = pin(id)) {
-                Page page = pinned.page();
-                next = page.next();
-                for (int slot = 0; slot < page.slotCount(); slot++) {
-                    if (!page.hasRow(slot)) continue;
-                    addresses.add(new RowAddress(id, slot));
-                    rows.add(RowFormat.decode(page.row(slot)));
-                }
-            }
-            for (int i = 0; i < rows.size(); i++) visitor.accept(addresses.get(i), rows.get(i));
-        }
+        RowCursor cursor = scan();
+        while (cursor.next()) visitor.accept(cursor.address(), cursor.row());
+    }
+
+    public RowCursor scan() {
+        return new RowCursor(this);
     }
 
     /** The table's pages, in the order a scan reads them. */

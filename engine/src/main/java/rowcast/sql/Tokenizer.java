@@ -210,7 +210,7 @@ public final class Tokenizer {
     }
 
     /** Only a to z. Java's own method also turns some foreign letters into an S or a K. */
-    static String capitals(String word) {
+    public static String capitals(String word) {
         var out = new StringBuilder(word);
         for (int i = 0; i < word.length(); i++) {
             char c = word.charAt(i);

@@ -20,7 +20,8 @@ import java.util.zip.CRC32;
  * byte 23  level: how far a tree node is above the leaves
  * byte 24  owner: the first page of its table, or the root of its tree
  * byte 28  next page: of the table, along the leaves of a tree, or in the list of free pages
- * byte 32  link: the last page, in the first page of a table; the leftmost child, in a tree node
+ * byte 32  link: the last page, in the first page of a table; the leftmost child, in a tree node;
+ *          the first page of the catalog, in page 0
  * byte 36  slots: start and length of each row, two bytes each; start 0 means an empty slot
  * </pre>
  *

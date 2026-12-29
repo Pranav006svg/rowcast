@@ -109,6 +109,20 @@ public final class PageSpace {
                         + found);
     }
 
+    /** The first page of the list of tables, or 0 if there is none yet. */
+    public int catalogPage() {
+        try (var file = pin(0, PageType.FILE, 0)) {
+            return file.page().link();
+        }
+    }
+
+    public void setCatalogPage(int id) {
+        try (var file = pin(0, PageType.FILE, 0)) {
+            file.page().setLink(id);
+            file.markDirty();
+        }
+    }
+
     private int firstFree() {
         try (var file = pin(0, PageType.FILE, 0)) {
             return file.page().next();
