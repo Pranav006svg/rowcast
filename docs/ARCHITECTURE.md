@@ -84,7 +84,7 @@ The text is first cut into tokens: words, numbers, texts and signs. The parser t
 
 **Limits.** Each bracket, `NOT` or minus sign makes the methods call each other once more, and Java's stack is limited. More than 200 inside each other are refused, and so are more than 399 operators in a row. A list after `IN` or `VALUES` can have any length.
 
-**Only the form is checked here.** Whether a table or column exists, and whether a comparison of these types makes sense, is the binder's job.
+**Only the form is checked here.** Whether a table or column exists, and whether a comparison of these types makes sense, is [the binder's job](#running-a-query).
 
 Rejected:
 
@@ -92,6 +92,42 @@ Rejected:
 - *One method with a table of precedence numbers.* It is shorter, but the rules are easier to follow as methods, and `BETWEEN 1 AND 2` needs its own code either way.
 - *Going on after an error to find more.* The first message is exact. Later ones are often only results of the first.
 - *`1 < x < 5`.* MySQL accepts it and compares true or false with 5. Rowcast refuses it and says why.
+
+## Running a query
+
+```
+SELECT name, age + 1 FROM students WHERE city = 'Chennai' AND age > 18 ORDER BY age DESC LIMIT 1
+
+4  stop after 1 row                                                  asks 3
+3    work out name, age + 1                                          asks 2
+2      sort by age DESC                                              asks 1 until it has every row
+1        keep rows where age > 18                                    asks 0 until a row passes
+0          read students through index by_city where city = 'Chennai'
+```
+
+**Each step asks the one below for one row.** The query starts at the top, and nothing is read before someone wants it. So a `LIMIT` stops the reading below it. Only the sort has to take every row before it can give its first, because the last row may belong at the top. It keeps them in memory.
+
+**Everything is checked before the first row is read.** The binder looks up each name and works out the type of each part. A number is not compared with a text, and `WHERE age` is refused, because a condition must be true or false. Parts without a column are worked out here, once. So a mistake is found even when the table is empty.
+
+**True, false and unknown.** A comparison with null is unknown. `NOT` unknown is unknown, `AND` with a false side is false, `OR` with a true side is true, and `WHERE` keeps only what is true. That is why `age NOT IN (20, NULL)` never finds anything.
+
+**When the index is used.** For now, if there is an index for a `column = value` that the whole `WHERE` depends on. A primary key goes first, since it finds at most one row. Costs come with the planner. Two traps are handled on the way: nulls are in the index too, but nothing equals null; and 2.0 must find the integer 2, which has a different key.
+
+**An index must not hide an error.** In `WHERE age + 1 > 0 AND id = 5`, the sum can be too large in some other row. A scan would report that, and an index on `id` would never look there. So conditions run from left to right, and an index is used only if no condition before it can fail. Without an `ORDER BY`, though, the order of the rows may depend on how they were found, and with it which rows a `LIMIT` keeps.
+
+**A change is collected, checked, and only then written.** `INSERT`, `UPDATE` and `DELETE` first work out all new rows in memory and look for nulls, sizes and duplicate keys. Two things follow. A statement that breaks a rule has changed nothing, however many rows it has. And an `UPDATE` has finished looking before it writes, so it cannot find its own new rows and raise a salary twice. The cost is memory for every changed row.
+
+**A primary key is checked at the end of the statement.** `UPDATE t SET id = id + 1` works, although each new id still belongs to the next row for a moment. MySQL and SQLite check after each row and can refuse it.
+
+**An update writes a new row.** The old version is marked as deleted, and the new one gets an entry in every index, even if the indexed column did not change. Entries of old versions stay until cleanup, so every lookup checks that the row is still there. A row that is updated a thousand times is slow to find until cleanup exists.
+
+Rejected:
+
+- *Marking rows with a statement number*, so that an `UPDATE` can write while it scans and skip its own rows. It needs no memory, but the primary key could not be checked before writing. Row versions may make it possible later.
+- *Turning an integer that is too large into a fraction*, as SQLite does. It loses digits without saying so. Rowcast stops with an error.
+- *Comparing texts with numbers.* MySQL turns `'abc'` into 0. Rowcast refuses, and says how to write it.
+
+[Where the answers differ from SQLite's](../bench/results/2026-12-29-queries.md#where-the-rules-differ), on purpose.
 
 ## Inside a page
 
@@ -124,6 +160,8 @@ Tables and indexes live in the same file, so each needs a way to know its own pa
 ```
 
 **A table is a chain of pages.** Each page points to the next, and the first also names the last, where new rows go. **A tree is known by its root**, which never moves. So one page number is enough to find a table or an index again, and the catalog only has to store that number.
+
+**The catalog is a table too.** It has a row for each table, column and index, with their first page or root. Its own first page is written in page 0, so everything can be found from there. It is read once, when the file is opened. Names keep their spelling, and capitals from A to Z make no difference when they are compared.
 
 **Every page names its type and its owner.** The owner is the first page of its table or the root of its tree. Asking for a page means saying what it should be, so a wrong page number is an error and not a wrong answer. It also means a file with a broken chain could still be sorted out page by page.
 
@@ -165,7 +203,7 @@ What was given up: full leaves have no room, so each one splits as soon as a key
 
 **One page at a time.** Every step copies what it needs, lets the page go and asks for the next, so the tree works even in a pool of one page. This is possible because only one statement runs at a time. Databases that run many at once have to hold the pages on the way down.
 
-**A cursor survives changes.** `DELETE ... WHERE` removes entries while it scans. The cursor sees that the tree has changed and searches again for the place after the last entry it returned.
+**A cursor survives changes.** Cleanup will remove entries while it scans. The cursor sees that the tree has changed and searches again for the place after the last entry it returned.
 
 **Known weakness.** Keys that arrive from high to low, or almost in order, still leave leaves about half empty. **Until there is a log, a crash or a disk error in the middle of a split can break the tree.**
 
@@ -241,7 +279,9 @@ A small local model turns a question into SQL. The engine parses it, checks it a
 
 `CREATE TABLE`, `CREATE INDEX`, `INSERT`, `UPDATE`, `DELETE`, `SELECT` with `WHERE`, `JOIN`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `BEGIN`, `COMMIT`, `ROLLBACK`, `EXPLAIN`. Types: integer, decimal, text, boolean, date, null.
 
-The parser reads `CREATE TABLE`, `CREATE INDEX` on one column, `INSERT` and `SELECT` from one table with `WHERE`, `ORDER BY` and `LIMIT` today. The rest is not built yet. Names that need it stand in double quotes, and texts in single quotes. MySQL normally takes both for texts.
+Working today: `CREATE TABLE` with `NOT NULL` and a `PRIMARY KEY` on one column, `CREATE INDEX` on one column, `INSERT`, `UPDATE`, `DELETE`, and `SELECT` from one table with `WHERE`, `ORDER BY` and `LIMIT`. The rest is not built yet.
+
+Two integers divide to an integer, as in SQLite and PostgreSQL: `7 / 2` is 3, where MySQL gives 3.5. Dividing by zero gives null. Decimals are exact, and a division keeps 20 digits after the point. Names that need it stand in double quotes, and texts in single quotes. MySQL normally takes both for texts.
 
 Not planned: views, triggers, stored procedures, foreign-key cascades, users and permissions, replication.
 
@@ -249,7 +289,7 @@ Not planned: views, triggers, stored procedures, foreign-key cascades, users and
 
 - Random operations on the B+ tree compared with a sorted map.
 - Random statements written from a tree and parsed again, which must give the same tree; random and damaged text, which must give a tree or a clean error; and [SQLite asked](../bench/results/2026-12-28-parser.md) whether it groups operators in the same way.
-- Random queries compared with SQLite (not built yet).
+- [Random queries and changes](../bench/results/2026-12-29-queries.md) compared with SQLite, with an index and without.
 - The public `sqllogictest` suite, with skipped cases counted by reason.
 - Repeated kills during writes, then a check that every confirmed commit survived and no unfinished one can be seen.
 - A fake disk that loses writes that were not flushed and leaves pages half written, as a power cut can. Killing the program alone does not test this.
