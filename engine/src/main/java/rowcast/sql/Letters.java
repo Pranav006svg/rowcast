@@ -17,6 +17,15 @@ public final class Letters {
         return letter == '\t' || !Character.isISOControl(letter);
     }
 
+    /** The text with a question mark in a box for each character that cannot be shown. */
+    public static String shown(String text) {
+        var shown = new StringBuilder();
+        text.codePoints()
+                .map(letter -> canBeShown(letter) ? letter : '\ufffd')
+                .forEach(shown::appendCodePoint);
+        return shown.toString();
+    }
+
     /**
      * How many columns a character takes. An accent that sits on the letter before it takes none;
      * emoji and Chinese, Japanese and Korean letters take two. Fonts differ, so for exact work use

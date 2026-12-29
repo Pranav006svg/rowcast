@@ -66,6 +66,8 @@ const mistakes = [
   ["errors: half an emoji is sent back", "rowcast/sql/Letters.java", "if (half || ", "if ("],
   ["errors: a command to the terminal is sent back", "rowcast/sql/Letters.java",
     "!Character.isISOControl(letter)", "true"],
+  ["errors: the words repeat a command to the terminal", error,
+    "Letters.shown(problem)", "problem"],
   ["errors: swapped letters are not recognised", "rowcast/sql/Spelling.java",
     "if (swapped) least", "if (false) least"],
   ["tokens: '' ends the text", tokenizer,

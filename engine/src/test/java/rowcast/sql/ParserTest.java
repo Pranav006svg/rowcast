@@ -752,6 +752,28 @@ class ParserTest {
         }
     }
 
+    /**
+     * Some characters are commands to a terminal, and U+202E turns the text after it around. The
+     * whole message is checked, the words as well as the line below them.
+     */
+    @Test
+    void anErrorCannotControlTheTerminal() {
+        for (int evil : new int[] {0x1b, 0x9b, 0x07, 0x7f, 0x202e, 0x2066, 0x2028}) {
+            String c = Character.toString(evil);
+            for (String sql :
+                    List.of(
+                            "SELECT " + c + "[2J",
+                            c,
+                            "SELECT 'a" + c + "[2J' x y",
+                            "SELECT a \"" + c + "[2J\" b",
+                            "SELECT 'a" + c)) {
+                String shown =
+                        assertThrows(SqlException.class, () -> Parser.parse(sql)).getMessage();
+                assertFalse(shown.contains(c), Integer.toHexString(evil) + " in " + shown);
+            }
+        }
+    }
+
     // Very deep and very long
 
     @ParameterizedTest

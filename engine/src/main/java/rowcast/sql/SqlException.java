@@ -20,8 +20,9 @@ public final class SqlException extends RuntimeException {
     private final Span span;
 
     public SqlException(String sql, Span span, String problem) {
-        super(place(sql, span.start()) + ": " + problem + "\n" + picture(sql, span.start()));
-        this.problem = problem;
+        String clean = Letters.shown(problem); // It may repeat a name or a text from the SQL.
+        super(place(sql, span.start()) + ": " + clean + "\n" + picture(sql, span.start()));
+        this.problem = clean;
         this.span = span;
     }
 
@@ -71,18 +72,13 @@ public final class SqlException extends RuntimeException {
             if (Character.isLowSurrogate(sql.charAt(to))) to++;
             dotsAfter = "...";
         }
-        var line = new StringBuilder(dotsBefore);
-        for (int i = from; i < to; ) {
-            int letter = sql.codePointAt(i);
-            line.appendCodePoint(Letters.canBeShown(letter) ? letter : '\ufffd');
-            i += Character.charCount(letter);
-        }
+        String line = dotsBefore + Letters.shown(sql.substring(from, to)) + dotsAfter;
         var arrow = new StringBuilder(" ".repeat(dotsBefore.length()));
         for (int i = from; i < position; ) {
             int letter = sql.codePointAt(i);
             arrow.append(letter == '\t' ? "\t" : " ".repeat(Letters.width(letter)));
             i += Character.charCount(letter);
         }
-        return line.append(dotsAfter).append("\n").append(arrow).append("^").toString();
+        return line + "\n" + arrow + "^";
     }
 }
