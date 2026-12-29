@@ -16,6 +16,7 @@ public sealed interface SyntaxNode
                 SyntaxNode.SelectItem,
                 SyntaxNode.NewColumn,
                 SyntaxNode.NewRow,
+                SyntaxNode.Assignment,
                 SyntaxNode.Where,
                 SyntaxNode.SortKey,
                 SyntaxNode.Limit {
@@ -30,10 +31,15 @@ public sealed interface SyntaxNode
     /** What can stand between SELECT and FROM. */
     sealed interface SelectItem extends SyntaxNode permits AllColumns, Expression {}
 
-    record NewColumn(Name name, ColumnType type, Span span) implements SyntaxNode {}
+    /** Not null is only true if it was written. A primary key does not allow nulls either way. */
+    record NewColumn(Name name, ColumnType type, boolean notNull, boolean primaryKey, Span span)
+            implements SyntaxNode {}
 
     /** The values for one new row, with their brackets. */
     record NewRow(List<Expression> values, Span span) implements SyntaxNode {}
+
+    /** One column = value of an UPDATE. */
+    record Assignment(Name column, Expression value, Span span) implements SyntaxNode {}
 
     record Where(Expression condition, Span span) implements SyntaxNode {}
 

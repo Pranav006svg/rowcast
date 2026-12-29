@@ -12,6 +12,13 @@ public sealed interface Statement extends SyntaxNode {
     record Insert(Name table, List<Name> columns, List<NewRow> rows, Span span)
             implements Statement {}
 
+    /** Where is null if it was not written. Then all rows change. */
+    record Update(Name table, List<Assignment> assignments, Where where, Span span)
+            implements Statement {}
+
+    /** Where is null if it was not written. Then all rows go. */
+    record Delete(Name table, Where where, Span span) implements Statement {}
+
     /** Where and limit are null, and order is empty, if they were not written. */
     record Select(
             List<SelectItem> items,

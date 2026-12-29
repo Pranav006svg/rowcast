@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import rowcast.sql.SyntaxNode.AllColumns;
+import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
 import rowcast.sql.SyntaxNode.NewColumn;
@@ -29,11 +30,14 @@ public record Outline(String label, Span span, List<Outline> children) {
             case Statement.CreateTable create -> "CREATE TABLE";
             case Statement.CreateIndex create -> "CREATE INDEX";
             case Statement.Insert insert -> "INSERT";
+            case Statement.Update update -> "UPDATE";
+            case Statement.Delete delete -> "DELETE";
             case Statement.Select select -> "SELECT";
             case Name name -> "name " + SqlWriter.name(name.text());
             case AllColumns all -> "*";
-            case NewColumn column -> column.type().name();
+            case NewColumn column -> SqlWriter.type(column);
             case NewRow row -> "row";
+            case Assignment assignment -> "SET";
             case Where where -> "WHERE";
             case SortKey key -> key.descending() ? "ORDER BY, descending" : "ORDER BY";
             case Limit limit -> "LIMIT " + limit.rows();
@@ -58,6 +62,15 @@ public record Outline(String label, Span span, List<Outline> children) {
                 all.addAll(insert.rows());
                 yield all;
             }
+            case Statement.Update update -> {
+                var all = join(update.table(), update.assignments());
+                if (update.where() != null) all.add(update.where());
+                yield all;
+            }
+            case Statement.Delete delete ->
+                    delete.where() == null
+                            ? List.of(delete.table())
+                            : List.of(delete.table(), delete.where());
             case Statement.Select select -> {
                 var all = new ArrayList<SyntaxNode>(select.items());
                 all.add(select.table());
@@ -68,6 +81,7 @@ public record Outline(String label, Span span, List<Outline> children) {
             }
             case NewColumn column -> List.of(column.name());
             case NewRow row -> row.values();
+            case Assignment assignment -> List.of(assignment.column(), assignment.value());
             case Where where -> List.of(where.condition());
             case SortKey key -> List.of(key.by());
             case Expression expression -> expression.children();

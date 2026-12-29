@@ -13,9 +13,10 @@ public final class Tokenizer {
     /** Words that cannot be used as names, unless they are written in double quotes. */
     static final Set<String> KEYWORDS =
             Set.of(
-                    "AND", "ASC", "BETWEEN", "BY", "CREATE", "DESC", "FALSE", "FROM", "IN", "INDEX",
-                    "INSERT", "INTO", "IS", "LIMIT", "NOT", "NULL", "ON", "OR", "ORDER", "SELECT",
-                    "TABLE", "TRUE", "VALUES", "WHERE");
+                    "AND", "ASC", "BETWEEN", "BY", "CREATE", "DELETE", "DESC", "FALSE", "FROM",
+                    "IN", "INDEX", "INSERT", "INTO", "IS", "KEY", "LIMIT", "NOT", "NULL", "ON",
+                    "OR", "ORDER", "PRIMARY", "SELECT", "SET", "TABLE", "TRUE", "UPDATE", "VALUES",
+                    "WHERE");
 
     /** Reading a number takes longer the more digits it has, much longer for a million. */
     private static final int MAX_DIGITS = 1_000;

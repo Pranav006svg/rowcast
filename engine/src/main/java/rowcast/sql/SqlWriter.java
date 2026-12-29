@@ -37,7 +37,7 @@ public final class SqlWriter {
                     "CREATE TABLE "
                             + name(create.table().text())
                             + create.columns().stream()
-                                    .map(c -> name(c.name().text()) + " " + c.type())
+                                    .map(c -> name(c.name().text()) + " " + type(c))
                                     .collect(Collectors.joining(", ", " (", ")"));
             case Statement.CreateIndex create ->
                     "CREATE INDEX "
@@ -53,17 +53,35 @@ public final class SqlWriter {
                             + insert.rows().stream()
                                     .map(SqlWriter::row)
                                     .collect(Collectors.joining(", "));
+            case Statement.Update update ->
+                    "UPDATE "
+                            + name(update.table().text())
+                            + update.assignments().stream()
+                                    .map(a -> name(a.column().text()) + " = " + write(a.value()))
+                                    .collect(Collectors.joining(", ", " SET ", ""))
+                            + where(update.where());
+            case Statement.Delete delete ->
+                    "DELETE FROM " + name(delete.table().text()) + where(delete.where());
             case Statement.Select select -> select(select);
         };
+    }
+
+    /** A new column's type, and what else was said about it. */
+    static String type(SyntaxNode.NewColumn column) {
+        return column.type()
+                + (column.notNull() ? " NOT NULL" : "")
+                + (column.primaryKey() ? " PRIMARY KEY" : "");
+    }
+
+    private static String where(SyntaxNode.Where where) {
+        return where == null ? "" : " WHERE " + write(where.condition());
     }
 
     private static String select(Statement.Select select) {
         var out = new StringBuilder("SELECT ");
         out.append(select.items().stream().map(SqlWriter::item).collect(Collectors.joining(", ")));
         out.append(" FROM ").append(name(select.table().text()));
-        if (select.where() != null) {
-            out.append(" WHERE ").append(write(select.where().condition()));
-        }
+        out.append(where(select.where()));
         if (!select.order().isEmpty()) {
             out.append(
                     select.order().stream()

@@ -19,6 +19,7 @@ import rowcast.sql.Expression.Negate;
 import rowcast.sql.Expression.Not;
 import rowcast.sql.Expression.Operator;
 import rowcast.sql.SyntaxNode.AllColumns;
+import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.ColumnType;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
@@ -121,6 +122,8 @@ public final class Parser {
         int start = token.span().start();
         if (accept("CREATE")) return accept("TABLE") ? createTable(start) : createIndex(start);
         if (accept("INSERT")) return insert(start);
+        if (accept("UPDATE")) return update(start);
+        if (accept("DELETE")) return delete(start);
         require("SELECT");
         return select(start);
     }
@@ -136,13 +139,32 @@ public final class Parser {
         Name table = name("a name for the table");
         var columns = new ArrayList<NewColumn>();
         openBracket();
-        do {
-            Name name = name("a name for a column");
-            ColumnType type = type();
-            columns.add(node(new NewColumn(name, type, spanFrom(name.span().start()))));
-        } while (accept(",", COMMA));
+        do columns.add(newColumn());
+        while (accept(",", COMMA));
         closeBracket();
         return node(new Statement.CreateTable(table, columns, spanFrom(start)));
+    }
+
+    private NewColumn newColumn() {
+        if (token.is("PRIMARY")) {
+            throw error("write PRIMARY KEY after the type of its column: id INTEGER PRIMARY KEY");
+        }
+        Name name = name("a name for a column");
+        ColumnType type = type();
+        boolean notNull = false;
+        boolean primaryKey = false;
+        while (true) { // In any order, and each at most once.
+            if (!notNull && accept("NOT", "NOT NULL")) {
+                require("NULL");
+                notNull = true;
+            } else if (!primaryKey && accept("PRIMARY", "PRIMARY KEY")) {
+                require("KEY");
+                primaryKey = true;
+            } else {
+                Span span = spanFrom(name.span().start());
+                return node(new NewColumn(name, type, notNull, primaryKey, span));
+            }
+        }
     }
 
     private ColumnType type() {
@@ -197,6 +219,35 @@ public final class Parser {
         return node(new Statement.Insert(table, columns, rows, spanFrom(start)));
     }
 
+    private Statement update(int start) {
+        Name table = name("the name of a table");
+        require("SET");
+        var assignments = new ArrayList<Assignment>();
+        do {
+            Name column = name("the name of a column");
+            require("=");
+            Expression value = expression();
+            Span span = spanFrom(column.span().start());
+            assignments.add(node(new Assignment(column, value, span)));
+        } while (accept(",", COMMA));
+        Where where = where();
+        return node(new Statement.Update(table, assignments, where, spanFrom(start)));
+    }
+
+    private Statement delete(int start) {
+        require("FROM");
+        Name table = name("the name of a table");
+        Where where = where();
+        return node(new Statement.Delete(table, where, spanFrom(start)));
+    }
+
+    /** Null if there is none. */
+    private Where where() {
+        if (!accept("WHERE")) return null;
+        int start = previous.span().start();
+        return node(new Where(expression(), spanFrom(start)));
+    }
+
     private Statement select(int start) {
         var items = new ArrayList<SelectItem>();
         do {
@@ -206,11 +257,7 @@ public final class Parser {
         require("FROM");
         Name table = name("the name of a table");
 
-        Where where = null;
-        if (accept("WHERE")) {
-            int word = previous.span().start();
-            where = node(new Where(expression(), spanFrom(word)));
-        }
+        Where where = where();
         var order = new ArrayList<SortKey>();
         if (accept("ORDER", "ORDER BY")) {
             require("BY");
@@ -546,7 +593,8 @@ public final class Parser {
 
     /** Words that never stand inside brackets, so the bracket was meant to end before them. */
     private boolean startsNextPart() {
-        return List.of("VALUES", "FROM", "WHERE", "ORDER", "LIMIT").stream().anyMatch(token::is);
+        return List.of("VALUES", "SET", "FROM", "WHERE", "ORDER", "LIMIT").stream()
+                .anyMatch(token::is);
     }
 
     private static String anyOf(List<String> descriptions) {

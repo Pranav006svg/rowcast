@@ -9,6 +9,7 @@ import java.util.function.Supplier;
 import rowcast.row.Value;
 import rowcast.sql.Expression.Operator;
 import rowcast.sql.SyntaxNode.AllColumns;
+import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.ColumnType;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
@@ -73,18 +74,20 @@ final class RandomSql {
     // Random trees
 
     Statement statement() {
-        return switch (random.nextInt(6)) {
+        return switch (random.nextInt(8)) {
             case 0 -> new Statement.CreateTable(name(), some(this::newColumn, 5), NOWHERE);
             case 1 -> new Statement.CreateIndex(name(), name(), name(), NOWHERE);
             case 2 -> {
                 List<Name> columns = random.nextBoolean() ? List.of() : some(this::name, 4);
                 yield new Statement.Insert(name(), columns, some(this::newRow, 4), NOWHERE);
             }
+            case 3 -> new Statement.Update(name(), some(this::assignment, 3), where(), NOWHERE);
+            case 4 -> new Statement.Delete(name(), where(), NOWHERE);
             default ->
                     new Statement.Select(
                             some(this::item, 4),
                             name(),
-                            random.nextInt(5) == 0 ? null : new Where(expression(5), NOWHERE),
+                            where(),
                             random.nextBoolean() ? List.of() : some(this::sortKey, 3),
                             random.nextBoolean() ? null : new Limit(random.nextInt(100), NOWHERE),
                             NOWHERE);
@@ -103,7 +106,16 @@ final class RandomSql {
 
     private NewColumn newColumn() {
         var types = ColumnType.values();
-        return new NewColumn(name(), types[random.nextInt(types.length)], NOWHERE);
+        var type = types[random.nextInt(types.length)];
+        return new NewColumn(name(), type, random.nextBoolean(), random.nextBoolean(), NOWHERE);
+    }
+
+    private Assignment assignment() {
+        return new Assignment(name(), expression(3), NOWHERE);
+    }
+
+    private Where where() {
+        return random.nextInt(5) == 0 ? null : new Where(expression(5), NOWHERE);
     }
 
     private NewRow newRow() {
@@ -167,7 +179,11 @@ final class RandomSql {
             case Statement.CreateTable create -> {
                 add(words, "CREATE", "TABLE", quoted(create.table()), "(");
                 for (var column : create.columns()) {
-                    add(words, quoted(column.name()), column.type().name(), ",");
+                    add(words, quoted(column.name()), column.type().name());
+                    // The other way round than the writer does it.
+                    if (column.primaryKey()) add(words, "PRIMARY", "KEY");
+                    if (column.notNull()) add(words, "NOT", "NULL");
+                    words.add(",");
                 }
                 words.set(words.size() - 1, ")");
             }
@@ -190,6 +206,20 @@ final class RandomSql {
                 }
                 words.removeLast();
             }
+            case Statement.Update update -> {
+                add(words, "UPDATE", quoted(update.table()), "SET");
+                for (var assignment : update.assignments()) {
+                    add(words, quoted(assignment.column()), "=");
+                    expression(words, assignment.value());
+                    words.add(",");
+                }
+                words.removeLast();
+                where(words, update.where());
+            }
+            case Statement.Delete delete -> {
+                add(words, "DELETE", "FROM", quoted(delete.table()));
+                where(words, delete.where());
+            }
             case Statement.Select select -> {
                 words.add("SELECT");
                 for (var item : select.items()) {
@@ -199,10 +229,7 @@ final class RandomSql {
                 }
                 words.removeLast();
                 add(words, "FROM", quoted(select.table()));
-                if (select.where() != null) {
-                    words.add("WHERE");
-                    expression(words, select.where().condition());
-                }
+                where(words, select.where());
                 if (!select.order().isEmpty()) add(words, "ORDER", "BY");
                 for (var key : select.order()) {
                     expression(words, key.by());
@@ -218,6 +245,12 @@ final class RandomSql {
         var text = new StringBuilder(space());
         for (String word : words) text.append(anyCapitals(word)).append(space());
         return text.toString();
+    }
+
+    private void where(List<String> words, Where where) {
+        if (where == null) return;
+        words.add("WHERE");
+        expression(words, where.condition());
     }
 
     private static void add(List<String> words, String... more) {

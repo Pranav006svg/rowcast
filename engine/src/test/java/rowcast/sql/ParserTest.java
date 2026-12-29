@@ -135,6 +135,39 @@ class ParserTest {
                 draw("create table t (id int, date bool)"));
         assertEquals(
                 """
+                CREATE TABLE
+                  name t
+                  INTEGER PRIMARY KEY
+                    name id
+                  TEXT NOT NULL
+                    name city
+                """,
+                draw("create table t (id int primary key, city text not null)"));
+        assertEquals(
+                """
+                UPDATE
+                  name t
+                  SET
+                    name a
+                    +
+                      column a
+                      1
+                  SET
+                    name b
+                    NULL
+                  WHERE
+                    IS NULL
+                      column b
+                """,
+                draw("UPDATE t SET a = a + 1, b = NULL WHERE b IS NULL"));
+        assertEquals(
+                """
+                DELETE
+                  name t
+                """,
+                draw("DELETE FROM t"));
+        assertEquals(
+                """
                 SELECT
                   *
                   name t
@@ -222,7 +255,7 @@ class ParserTest {
             assertEquals(wanted, withoutPlaces(Parser.parse(messy)), messy);
             kinds.merge(tree.getClass(), 1, Integer::sum);
         }
-        assertEquals(4, kinds.size());
+        assertEquals(6, kinds.size());
         System.out.println("20,000 random statements, each written in two ways: " + kinds.values());
     }
 
@@ -336,7 +369,7 @@ class ParserTest {
         fails(
                 "SELCT name FROM students",
                 """
-                Line 1, column 1: expected CREATE, INSERT or SELECT, but found SELCT. Did you mean SELECT?
+                Line 1, column 1: expected CREATE, INSERT, UPDATE, DELETE or SELECT, but found SELCT. Did you mean SELECT?
                 SELCT name FROM students
                 ^
                 """);
@@ -382,7 +415,12 @@ class ParserTest {
                         "SELECT a FROM t WHERE a IS NOT NUL|NULL",
                         "SELECT a FROM t ORDER YB a|BY",
                         "SELECT a FROM t ORDER BY a DECS|DESC",
-                        "SELECT a FROM t LIMT 5|LIMIT")) {
+                        "SELECT a FROM t LIMT 5|LIMIT",
+                        "UPDAET t SET a = 1|UPDATE",
+                        "UPDATE t STE a = 1|SET",
+                        "DELET FROM t|DELETE",
+                        "DELETE FORM t|FROM",
+                        "CREATE TABLE t (a INT PRIMRY KEY)|PRIMARY")) {
             String[] parts = pair.split("\\|");
             var error = assertThrows(SqlException.class, () -> Parser.parse(parts[0]));
             assertTrue(error.problem().endsWith("Did you mean " + parts[1] + "?"), error::problem);
@@ -418,11 +456,19 @@ class ParserTest {
                 """);
         // The bracket is closed, only a word is too much.
         fails(
-                "CREATE TABLE t (id INT NOT NULL)",
+                "CREATE TABLE t (id INT UNIQUE)",
                 """
-                Line 1, column 24: expected a comma or a closing bracket, but found the keyword NOT.
-                CREATE TABLE t (id INT NOT NULL)
+                Line 1, column 24: expected NOT NULL, PRIMARY KEY, a comma or a closing bracket, but found UNIQUE.
+                CREATE TABLE t (id INT UNIQUE)
                                        ^
+                """);
+        // Each can stand there once, in any order.
+        fails(
+                "CREATE TABLE t (id INT PRIMARY KEY NOT NULL",
+                """
+                Line 1, column 44: the statement ends too early: expected a comma or a closing bracket. The ( at line 1, column 16 is not closed.
+                CREATE TABLE t (id INT PRIMARY KEY NOT NULL
+                                                           ^
                 """);
         fails(
                 "SELECT * FROM t WHERE a = 1)",
@@ -485,7 +531,7 @@ class ParserTest {
             delimiter = '|',
             quoteCharacter = '~',
             value = {
-                "~~                            | CREATE, INSERT or SELECT",
+                "~~                            | CREATE, INSERT, UPDATE, DELETE or SELECT",
                 "SELECT                        | *, a column or a value",
                 "SELECT a,                     | *, a column or a value",
                 "SELECT a                      | an operator, a comma or FROM",
@@ -513,6 +559,17 @@ class ParserTest {
                 "CREATE TABLE t                | an opening bracket",
                 "CREATE TABLE t (              | a name for a column",
                 "CREATE TABLE t (a             | a type (INTEGER, DECIMAL, TEXT, BOOLEAN or DATE)",
+                "CREATE TABLE t (a INT NOT     | NULL",
+                "CREATE TABLE t (a INT PRIMARY | KEY",
+                "UPDATE                        | the name of a table",
+                "UPDATE t                      | SET",
+                "UPDATE t SET                  | the name of a column",
+                "UPDATE t SET a                | =",
+                "UPDATE t SET a =              | a column or a value",
+                "UPDATE t SET a = 1 WHERE      | a column or a value",
+                "DELETE                        | FROM",
+                "DELETE FROM                   | the name of a table",
+                "DELETE FROM t WHERE           | a column or a value",
                 "CREATE INDEX                  | a name for the index",
                 "CREATE INDEX i                | ON",
                 "CREATE INDEX i ON t           | an opening bracket",
@@ -552,6 +609,11 @@ class ParserTest {
                 "SELECT \"\" FROM t                 | 7  | a name cannot be empty",
                 "CREATE TABLE t (a DECIMAL(10, 2))  | 25 | types have no size here",
                 "CREATE TABLE t (a VARCHAR(10))     | 18 | expected a type (INTEGER",
+                "CREATE TABLE t (a INT, PRIMARY KEY (a)) | 23 | write PRIMARY KEY after the type of its",
+                "CREATE TABLE t (a INT NOT NULL NOT NULL) | 31 | but found the keyword NOT.",
+                "UPDATE t SET a = 1, b              | 21 | expected =",
+                "DELETE t WHERE a = 1               | 7  | expected FROM, but found t.",
+                "SELECT key FROM t                  | 7  | but found the keyword KEY.",
                 "CREATE INDEX i ON t (a, b)         | 22 | an index has only one column",
                 "INSERT INTO t VALUES (1 2)         | 24 | expected an operator, a comma or a closing bracket, but",
             })
@@ -636,7 +698,13 @@ class ParserTest {
         words.addAll(List.of("a", "t", "1", "-2.5", "'x'", "(", ")", "(", ")", ",", ";", "INT"));
         words.addAll(List.of("+", "-", "*", "/", "%", "=", "<>", "<", "<=", ">", ">=", "."));
         String[] starts = {
-            "", "SELECT", "SELECT a FROM t WHERE", "INSERT INTO t VALUES (", "CREATE"
+            "",
+            "SELECT",
+            "SELECT a FROM t WHERE",
+            "INSERT INTO t VALUES (",
+            "CREATE",
+            "UPDATE t SET a =",
+            "DELETE FROM t"
         };
         int trees = 0;
         for (int i = 0; i < 300_000; i++) {
