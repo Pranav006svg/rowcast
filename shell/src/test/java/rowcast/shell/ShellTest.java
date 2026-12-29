@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
+import rowcast.sql.Letters;
 import rowcast.storage.MemoryStorage;
 import rowcast.storage.Storage;
 
@@ -87,6 +88,22 @@ class ShellTest {
         assertFalse(shell.waiting());
         assertTrue(type(".help me").contains("no command .help me"));
         assertTrue(type("SELECT * FROM t;").startsWith("0 rows"));
+    }
+
+    /** Escape starts a command to the terminal, and so does U+009B. U+202E turns text around. */
+    @Test
+    void nothingInTheDataCanControlTheTerminal() {
+        String evil = "a\u001b[2J\u009b2J\u202eb\u007f";
+        String all = type("CREATE TABLE \"" + evil + "\" (\"" + evil + "\" TEXT);", ".tables");
+        type("CREATE INDEX \"i" + evil + "\" ON \"" + evil + "\" (\"" + evil + "\");");
+        all += type("INSERT INTO \"" + evil + "\" VALUES ('" + evil + "');", ".steps on");
+        all += type("SELECT * FROM \"" + evil + "\" WHERE \"" + evil + "\" = '" + evil + "';");
+        all += type("SELECT \"x" + evil + "\" FROM \"" + evil + "\";", "." + evil, ".tables");
+        assertTrue(all.contains("[2J"));
+        assertTrue(all.codePoints().allMatch(c -> c == '\n' || Letters.canBeShown(c)), all);
+        for (int c : new int[] {0x1b, 0x9b, 0x7f, 0x202e, 0x2066, 0x2028}) {
+            assertFalse(Letters.canBeShown(c), Integer.toHexString(c));
+        }
     }
 
     @Test

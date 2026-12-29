@@ -11,6 +11,7 @@ import rowcast.catalog.Index;
 import rowcast.catalog.Table;
 import rowcast.query.Database;
 import rowcast.query.Result;
+import rowcast.sql.Letters;
 import rowcast.sql.SqlException;
 import rowcast.sql.Token;
 import rowcast.sql.Tokenizer;
@@ -53,6 +54,18 @@ final class Shell implements AutoCloseable {
         if (event instanceof TraceEvent.PoolHit(int page, int frame)) pages.add(page);
         if (event instanceof TraceEvent.PoolMiss(int page, int frame)) pages.add(page);
         if (showSteps) steps.happened(event);
+    }
+
+    /**
+     * The only way to the screen. A name, a text or a whole file can come from someone else, and
+     * some characters are commands to a terminal: they can move the cursor or hide a line.
+     */
+    private void print(String lines) {
+        var clean = new StringBuilder();
+        lines.codePoints()
+                .map(letter -> letter == '\n' || Letters.canBeShown(letter) ? letter : '\ufffd')
+                .forEach(clean::appendCodePoint);
+        out.println(clean);
     }
 
     /** Whether a statement has begun and its semicolon is missing. */
@@ -119,7 +132,7 @@ final class Shell implements AutoCloseable {
 
     private void command(String command) {
         switch (command) {
-            case ".help" -> out.println(HELP);
+            case ".help" -> print(HELP);
             case ".quit", ".exit" -> finished = true;
             case ".tables" -> tables();
             case ".steps on" -> showSteps = true;
@@ -129,28 +142,28 @@ final class Shell implements AutoCloseable {
             case ".check" ->
                     attempt(() -> {
                         database.check();
-                        out.println("Everything fits together.");
+                        print("Everything fits together.");
                     });
             default -> {
                 failed = true;
-                out.println("There is no command " + command + ". Type .help for a list.");
+                print("There is no command " + command + ". Type .help for a list.");
             }
         }
     }
 
     private void tables() {
-        if (database.tables().isEmpty()) out.println("There are no tables yet.");
+        if (database.tables().isEmpty()) print("There are no tables yet.");
         for (Table table : database.tables()) {
-            out.println(table.name());
+            print(table.name());
             for (Column column : table.columns()) {
                 String rule = column.primaryKey() ? " PRIMARY KEY" : "";
                 if (column.notNull() && !column.primaryKey()) rule = " NOT NULL";
-                out.println("  " + column.name() + " " + column.type() + rule);
+                print("  " + column.name() + " " + column.type() + rule);
             }
             for (Index index : table.indexes()) {
                 if (index.primaryKey()) continue;
                 String column = table.columns().get(index.column()).name();
-                out.println("  index " + index.name() + " on " + column);
+                print("  index " + index.name() + " on " + column);
             }
         }
     }
@@ -163,14 +176,14 @@ final class Shell implements AutoCloseable {
             int visited = pages.size();
             // There is no log yet, so this is what keeps a change if the window is closed.
             if (!(result instanceof Result.Rows)) database.flush();
-            if (showSteps) steps.lines().forEach(out::println);
+            if (showSteps) steps.lines().forEach(this::print);
             switch (result) {
-                case Result.Created(String what) -> out.println("Made " + what + ".");
+                case Result.Created(String what) -> print("Made " + what + ".");
                 case Result.Changed(String how, long rows) ->
-                        out.println(count(rows, "row") + " " + how + ".");
+                        print(count(rows, "row") + " " + how + ".");
                 case Result.Rows rows -> {
-                    if (!rows.rows().isEmpty()) TextTable.lines(rows).forEach(out::println);
-                    out.println(
+                    if (!rows.rows().isEmpty()) TextTable.lines(rows).forEach(this::print);
+                    print(
                             count(rows.rows().size(), "row")
                                     + " ("
                                     + count(visited, "page")
@@ -178,7 +191,7 @@ final class Shell implements AutoCloseable {
                 }
             }
         });
-        out.println();
+        print("");
     }
 
     private static String count(long number, String what) {
@@ -190,10 +203,10 @@ final class Shell implements AutoCloseable {
             action.run();
         } catch (SqlException e) {
             failed = true;
-            out.println(e.getMessage());
+            print(e.getMessage());
         } catch (RuntimeException e) {
             failed = true;
-            out.println("Rowcast itself failed: " + e.getMessage());
+            print("Rowcast itself failed: " + e.getMessage());
         }
     }
 

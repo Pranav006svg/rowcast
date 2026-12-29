@@ -4,10 +4,17 @@ package rowcast.sql;
 public final class Letters {
     private Letters() {}
 
-    /** Not a bell or an escape, and not half an emoji, which cannot even be sent to a screen. */
+    /**
+     * Not a bell or an escape, which are commands to a terminal. Not a mark that ends the line or
+     * turns the text around it. And not half an emoji, which cannot even be sent to a screen.
+     */
     public static boolean canBeShown(int letter) {
         boolean half = letter >= Character.MIN_SURROGATE && letter <= Character.MAX_SURROGATE;
-        return !half && (letter >= ' ' || letter == '\t');
+        boolean turnsText =
+                (letter >= 0x202a && letter <= 0x202e) || (letter >= 0x2066 && letter <= 0x2069);
+        boolean endsLine = letter == 0x2028 || letter == 0x2029;
+        if (half || turnsText || endsLine) return false;
+        return letter == '\t' || !Character.isISOControl(letter);
     }
 
     /**
