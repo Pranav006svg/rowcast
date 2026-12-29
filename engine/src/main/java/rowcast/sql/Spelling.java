@@ -2,9 +2,24 @@ package rowcast.sql;
 
 import java.util.Collection;
 
-/** Finds the keyword that a misspelled word was probably meant to be. */
-final class Spelling {
+/** Finds the keyword or name that a misspelled word was probably meant to be. */
+public final class Spelling {
     private Spelling() {}
+
+    /** The name that is closest to this one, or null if none is close. For tables and columns. */
+    public static String closestName(String word, Collection<String> names) {
+        String best = null;
+        int fewest = Integer.MAX_VALUE;
+        for (String name : names) {
+            int mistakes = mistakes(Tokenizer.capitals(word), Tokenizer.capitals(name));
+            // In a short name, one wrong letter is already a different name.
+            int allowed = name.length() > 4 ? 2 : name.length() > 2 ? 1 : 0;
+            if (mistakes > allowed || mistakes >= fewest) continue;
+            best = name;
+            fewest = mistakes;
+        }
+        return best;
+    }
 
     /** Only looks at words that would have been right in this place. Null if none is close. */
     static String closest(Token found, String sql, Collection<String> possible) {

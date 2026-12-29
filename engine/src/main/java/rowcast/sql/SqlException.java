@@ -1,8 +1,8 @@
 package rowcast.sql;
 
 /**
- * SQL that cannot be understood. The message says what is wrong in plain English and shows the line
- * with a ^ under the character where it went wrong:
+ * SQL that cannot be understood, or that asks for something impossible. The message says what is
+ * wrong in plain English and shows the line with a ^ under the character where it went wrong:
  *
  * <pre>
  * Line 1, column 13: expected an operator, a comma or FROM, but found FORM. Did you mean FROM?
@@ -19,7 +19,7 @@ public final class SqlException extends RuntimeException {
     private final String problem;
     private final Span span;
 
-    SqlException(String sql, Span span, String problem) {
+    public SqlException(String sql, Span span, String problem) {
         super(place(sql, span.start()) + ": " + problem + "\n" + picture(sql, span.start()));
         this.problem = problem;
         this.span = span;

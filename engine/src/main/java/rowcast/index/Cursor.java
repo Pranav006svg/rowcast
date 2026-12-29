@@ -1,8 +1,10 @@
 package rowcast.index;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import rowcast.row.RowAddress;
+import rowcast.row.Value;
 
 /**
  * Walks through a range of a tree in key order, one row at a time:
@@ -51,6 +53,11 @@ public final class Cursor {
     public RowAddress row() {
         if (row == null) throw new IllegalStateException("call next first");
         return row;
+    }
+
+    /** Whether the row was found under exactly this key. For checking an index. */
+    public boolean hasKey(Value key) {
+        return Arrays.equals(Entry.key(position), KeyFormat.encode(key));
     }
 
     private void copyFrom(int leaf, boolean throughLink) {

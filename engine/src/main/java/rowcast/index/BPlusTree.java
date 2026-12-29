@@ -71,6 +71,19 @@ public final class BPlusTree {
         return new BPlusTree(space, space.take(PageType.TREE, 0), maxKeysPerNode, trace);
     }
 
+    /** The most bytes that a key can take. */
+    public static final int MAX_KEY = KeyFormat.MAX_LENGTH;
+
+    /** Whether this value is short enough to be a key. If not, no tree contains it. */
+    public static boolean canHold(Value key) {
+        try {
+            KeyFormat.encode(key);
+            return true;
+        } catch (KeyTooLongException e) {
+            return false;
+        }
+    }
+
     public int root() {
         return root;
     }

@@ -198,15 +198,15 @@ public final class SqlWriter {
                 .collect(Collectors.joining(", ", " (", ")"));
     }
 
-    private static String write(Value value) {
+    /** As it would be written in a statement. SQL writes a date as a text. */
+    public static String write(Value value) {
         return switch (value) {
             case Value.Null none -> "NULL";
             case Value.Int(long number) -> Long.toString(number);
             case Value.Decimal(var number) -> number.toPlainString();
             case Value.Text(String text) -> "'" + text.replace("'", "''") + "'";
             case Value.Bool(boolean yes) -> yes ? "TRUE" : "FALSE";
-            case Value.Date(var day) ->
-                    throw new IllegalArgumentException("SQL has no way to write the date " + day);
+            case Value.Date(var day) -> "'" + day + "'";
         };
     }
 

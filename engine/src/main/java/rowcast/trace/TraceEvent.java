@@ -12,6 +12,23 @@ public sealed interface TraceEvent {
     /** A part of the tree is finished. All parts below it were finished before. */
     record SqlNode(String label, int start, int end) implements TraceEvent {}
 
+    // Events of a running query. Its steps are numbered from 0, the one that reads the table.
+
+    /** The query has this step. It gets its rows from the step below, or from the table if -1. */
+    record PlanStep(int step, int below, String label) implements TraceEvent {}
+
+    /** Someone asked this step for its next row. */
+    record RowAsked(int step) implements TraceEvent {}
+
+    /** A filter looked at one of its conditions: TRUE, FALSE or UNKNOWN. */
+    record ConditionTested(int step, String condition, String answer) implements TraceEvent {}
+
+    /** The step gave a row to whoever asked. Its values are written as in SQL. */
+    record RowGiven(int step, List<String> values) implements TraceEvent {}
+
+    /** The step was asked and has no more rows. */
+    record RowsEnded(int step) implements TraceEvent {}
+
     record PageRead(int page) implements TraceEvent {}
 
     record PageWrite(int page) implements TraceEvent {}
