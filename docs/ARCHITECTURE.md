@@ -57,7 +57,7 @@ SELECT name FROM students WHERE age > 18 OR city = 'Chennai' AND active = true
 
 SELECT
 ├─ column name
-├─ name students
+├─ table students
 └─ WHERE
    └─ OR
       ├─ >
@@ -105,7 +105,7 @@ SELECT name, age + 1 FROM students WHERE city = 'Chennai' AND age > 18 ORDER BY 
 0          read students through index by_city where city = 'Chennai'
 ```
 
-**Each step asks the one below for one row.** The query starts at the top, and nothing is read before someone wants it. So a `LIMIT` stops the reading below it. Only the sort has to take every row before it can give its first, because the last row may belong at the top. It keeps them in memory.
+**Each step asks the one below for one row.** The query starts at the top, and nothing is read before someone wants it. So a `LIMIT` stops the reading below it. A sort has to take every row before it can give its first, because the last row may belong at the top. It keeps them in memory. Groups and one side of a hash join do the same.
 
 **Everything is checked before the first row is read.** The binder looks up each name and works out the type of each part. A number is not compared with a text, and `WHERE age` is refused, because a condition must be true or false. Parts without a column are worked out here, once. So a mistake is found even when the table is empty.
 
@@ -121,13 +121,52 @@ SELECT name, age + 1 FROM students WHERE city = 'Chennai' AND age > 18 ORDER BY 
 
 **An update writes a new row.** The old version is marked as deleted, and the new one gets an entry in every index, even if the indexed column did not change. Entries of old versions stay until cleanup, so every lookup checks that the row is still there. A row that is updated a thousand times is slow to find until cleanup exists.
 
+### Joining tables
+
+```
+SELECT s.name, m.mark FROM students s LEFT JOIN marks m ON s.id = m.student
+
+3  work out name, mark
+2    left join with a hash table on s.id = m.student
+0      read all of students
+1      read all of marks
+```
+
+A joined row is the row of the left table with the row of the right table behind it. A third table joins that result, so `n` tables need `n - 1` joins, in the order they were written. There are three ways to find the partners of a left row:
+
+- **[Nested loop](../engine/src/main/java/rowcast/query/NestedLoopJoin.java):** read the whole right table again for every left row. It works for any condition and stores nothing.
+- **[Hash join](../engine/src/main/java/rowcast/query/HashJoin.java):** read the right table once and store its rows in memory under the joined column. Then look up each left row. It needs a `column = column`.
+- **[Index join](../engine/src/main/java/rowcast/query/IndexJoin.java):** look up each left row in an index of the right table. It needs a `column = column` and an index there.
+
+**The rule, for now.** A hash join if `ON` has a `column = column`, otherwise a nested loop. A hash join reads each table once, so its worst case is limited, and the engine does not know yet how many rows are on the left. An index join is far better for a few rows and far worse for many: [the measurements](../bench/results/2026-12-30-joins.md). The planner will choose by cost.
+
+**All three must give the same rows and the same errors.** Null never fits null, although the index holds nulls and a hash table could. 2 fits 2.0, so numbers that are equal are stored under the same key. And as with an index in `WHERE`, only conditions that stand before any condition that can fail may be used to skip pairs. Otherwise a hash join could hide an error that a nested loop reports.
+
+**`ON` and `WHERE` are different for a `LEFT JOIN`.** `ON` decides who is a partner. If nobody is, the left row is kept with nulls. `WHERE` comes after all joins and can remove that row again. It is not moved below the joins yet, so a join of two large tables does all its work before `WHERE` drops a row.
+
+### Groups
+
+**One row for each group.** Rows with the same keys share an entry in a hash table, which holds the keys and a running result for each function. The rows themselves are not kept. After that step a row consists of the keys and the results, and `HAVING`, `ORDER BY` and `SELECT` can use only those. So a column that is neither grouped nor inside a function has no single value, and it is refused.
+
+**Nulls and empty tables.** All nulls are one group, although null does not equal null: that is SQL's rule. `COUNT(*)` counts rows, and all other functions skip nulls. Without `GROUP BY` there is always one row, so the count of an empty table is 0 and its sum is null. With `GROUP BY`, no rows make no groups.
+
+**A result must not depend on the order of the rows**, because that depends on how they were joined. So a sum may be too large for an integer on the way, and only the end has to fit. And of 1.5 and 1.50, which are equal, a group always shows the shorter one.
+
 Rejected:
+
+- *Letting a forced way to join fail* if it is impossible. The rule decides instead, and the shell says why.
+- *Allowing columns that are not grouped*, as SQLite does. It picks the value of some row.
+- *A short name for a column without `AS`.* In `SELECT name city FROM t`, a forgotten comma would be taken for a name.
+- *`RIGHT JOIN`.* Swapping the tables does the same. It is refused with that advice, because `a RIGHT JOIN b` would otherwise be a normal join with `a` renamed to `RIGHT`.
+- *Sorting before grouping.* It needs less memory if the rows come in order already, but a sort in memory saves nothing.
+
+### Rejected for all queries
 
 - *Marking rows with a statement number*, so that an `UPDATE` can write while it scans and skip its own rows. It needs no memory, but the primary key could not be checked before writing. Row versions may make it possible later.
 - *Turning an integer that is too large into a fraction*, as SQLite does. It loses digits without saying so. Rowcast stops with an error.
 - *Comparing texts with numbers.* MySQL turns `'abc'` into 0. Rowcast refuses, and says how to write it.
 
-[Where the answers differ from SQLite's](../bench/results/2026-12-29-queries.md#where-the-rules-differ), on purpose.
+Where the answers differ from SQLite's on purpose: [in general](../bench/results/2026-12-29-queries.md#where-the-rules-differ), and [in joins and groups](../bench/results/2026-12-30-joins.md#the-same-rows-as-sqlite).
 
 ## Inside a page
 
@@ -279,7 +318,7 @@ A small local model turns a question into SQL. The engine parses it, checks it a
 
 `CREATE TABLE`, `CREATE INDEX`, `INSERT`, `UPDATE`, `DELETE`, `SELECT` with `WHERE`, `JOIN`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT`, `BEGIN`, `COMMIT`, `ROLLBACK`, `EXPLAIN`. Types: integer, decimal, text, boolean, date, null.
 
-Working today: `CREATE TABLE` with `NOT NULL` and a `PRIMARY KEY` on one column, `CREATE INDEX` on one column, `INSERT`, `UPDATE`, `DELETE`, and `SELECT` from one table with `WHERE`, `ORDER BY` and `LIMIT`. The rest is not built yet.
+Working today: `CREATE TABLE` with `NOT NULL` and a `PRIMARY KEY` on one column, `CREATE INDEX` on one column, `INSERT`, `UPDATE`, `DELETE`, and `SELECT` with `JOIN`, `LEFT JOIN`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY`, `LIMIT` and the functions `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`. The rest is not built yet.
 
 Two integers divide to an integer, as in SQLite and PostgreSQL: `7 / 2` is 3, where MySQL gives 3.5. Dividing by zero gives null. Decimals are exact, and a division keeps 20 digits after the point. Names that need it stand in double quotes, and texts in single quotes. MySQL normally takes both for texts.
 
@@ -290,6 +329,7 @@ Not planned: views, triggers, stored procedures, foreign-key cascades, users and
 - Random operations on the B+ tree compared with a sorted map.
 - Random statements written from a tree and parsed again, which must give the same tree; random and damaged text, which must give a tree or a clean error; and [SQLite asked](../bench/results/2026-12-28-parser.md) whether it groups operators in the same way.
 - [Random queries and changes](../bench/results/2026-12-29-queries.md) compared with SQLite, with an index and without.
+- [Random joins and groups](../bench/results/2026-12-30-joins.md#the-same-rows-as-sqlite) compared with SQLite, joined in all three ways.
 - The public `sqllogictest` suite, with skipped cases counted by reason.
 - Repeated kills during writes, then a check that every confirmed commit survived and no unfinished one can be seen.
 - A fake disk that loses writes that were not flushed and leaves pages half written, as a power cut can. Killing the program alone does not test this.
