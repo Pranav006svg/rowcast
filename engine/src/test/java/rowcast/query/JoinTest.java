@@ -45,8 +45,24 @@ class JoinTest {
                 .collect(Collectors.joining(" | "));
     }
 
+    /**
+     * Runs the query in every way to join. All must agree, up to the order that SQL leaves open.
+     */
     private String rows(String sql) {
-        return written((Result.Rows) database.run(sql));
+        database.joinWith(null);
+        var answer = (Result.Rows) database.run(sql);
+        for (JoinMethod method : JoinMethod.values()) {
+            database.joinWith(method);
+            var other = (Result.Rows) database.run(sql);
+            if (sql.contains("ORDER BY")) assertEquals(written(answer), written(other), sql);
+            assertEquals(anyOrder(answer), anyOrder(other), sql);
+        }
+        database.joinWith(null);
+        return written(answer);
+    }
+
+    private static List<String> anyOrder(Result.Rows result) {
+        return result.rows().stream().map(String::valueOf).sorted().toList();
     }
 
     private void fails(String sql, int position, String part) {
@@ -247,6 +263,92 @@ class JoinTest {
         fails(more, more.indexOf("students z"), "a query can join at most 60 tables");
     }
 
+    // Ways to join
+
+    private String methods(String sql) {
+        events.clear();
+        database.run(sql);
+        return events.stream()
+                .filter(event -> event instanceof TraceEvent.JoinChosen)
+                .map(event -> ((TraceEvent.JoinChosen) event).method())
+                .collect(Collectors.joining(", "));
+    }
+
+    @Test
+    void aSimpleRuleChoosesAndCanBeOverruled() {
+        String byKey = "SELECT * FROM marks m JOIN students s ON s.id = m.student";
+        String noIndex = "SELECT * FROM students s JOIN marks m ON s.id = m.student";
+        String noEqual = "SELECT * FROM students s JOIN towns t ON s.town < t.id";
+        String notColumns = "SELECT * FROM students s JOIN towns t ON s.town + 0 = t.id";
+        String oneSide = "SELECT * FROM students s JOIN towns t ON t.id = t.id AND t.id = 10";
+        assertEquals("hash join", methods(byKey));
+        assertEquals("hash join", methods(noIndex));
+        assertEquals("nested loop", methods(noEqual));
+        assertEquals("nested loop", methods(notColumns));
+        assertEquals("nested loop", methods(oneSide));
+        database.joinWith(JoinMethod.INDEX);
+        assertEquals("index join", methods(byKey));
+        assertEquals("hash join", methods(noIndex));
+        assertEquals("nested loop", methods(noEqual));
+        assertEquals("nested loop", methods(oneSide));
+        assertEquals(
+                "index join, nested loop",
+                methods(byKey + " LEFT JOIN towns t ON t.id > s.town AND t.id = 20"));
+        database.useIndexes(false);
+        assertEquals("hash join", methods(byKey));
+        database.joinWith(JoinMethod.NESTED_LOOP);
+        assertEquals("nested loop", methods(byKey));
+        database.joinWith(JoinMethod.HASH);
+        assertEquals("nested loop", methods(noEqual));
+    }
+
+    /** 2 and 2.0 are equal, but have different keys in an index and in a hash table. */
+    @Test
+    void anIntegerFindsAnEqualDecimal() {
+        database.run("CREATE TABLE a (x INT)");
+        database.run("CREATE TABLE b (y DECIMAL)");
+        database.run("INSERT INTO a VALUES (2), (100), (0), (NULL), (9223372036854775807)");
+        database.run(
+                "INSERT INTO b VALUES (2.0), (2.00), (2.5), (100), (0.0), (NULL),"
+                        + " (9223372036854775807.0), (9223372036854775808.0), (1"
+                        + "0".repeat(200)
+                        + ".5)");
+        database.run("CREATE INDEX by_x ON a (x)");
+        database.run("CREATE INDEX by_y ON b (y)");
+        String found =
+                "0, 0.0 | 2, 2.0 | 2, 2.00 | 100, 100 | 9223372036854775807, 9223372036854775807.0";
+        assertEquals(found, rows("SELECT x, y FROM a JOIN b ON x = y ORDER BY x"));
+        assertEquals(found, rows("SELECT x, y FROM b JOIN a ON x = y ORDER BY x"));
+    }
+
+    @Test
+    void deletedAndChangedRowsAreNotJoined() {
+        database.run("CREATE INDEX by_student ON marks (student)");
+        database.run("DELETE FROM marks WHERE subject = 'Physics'");
+        database.run("UPDATE marks SET student = 3 WHERE student = 2");
+        assertEquals(
+                "1, 91.5 | 3, 60 | 4, 45",
+                rows("SELECT id, mark FROM students JOIN marks ON id = student ORDER BY id"));
+    }
+
+    /**
+     * The pair (1, 1) is too large to add up. A nested loop tries it, and a hash join on b.k = a.k
+     * would never see it. So the later condition must not be used for looking up.
+     */
+    @Test
+    void noWayToJoinHidesAnError() {
+        database.run("CREATE TABLE a (k INT PRIMARY KEY, x INT)");
+        database.run("CREATE TABLE b (k INT PRIMARY KEY, x INT)");
+        database.run("INSERT INTO a VALUES (1, 9223372036854775807), (2, 1)");
+        database.run("INSERT INTO b VALUES (2, 1), (3, 1)");
+        for (JoinMethod method : JoinMethod.values()) {
+            database.joinWith(method);
+            fails("SELECT * FROM a JOIN b ON a.x + b.x > 0 AND a.k = b.k", 26, "too large");
+            var answer = database.run("SELECT * FROM a JOIN b ON a.k = b.k AND a.x + b.x > 0");
+            assertEquals("2, 1, 2, 1", written((Result.Rows) answer));
+        }
+    }
+
     // The steps
 
     private List<TraceEvent> plan() {
@@ -255,7 +357,7 @@ class JoinTest {
 
     @Test
     void theStepsOfAJoinAreATree() {
-        rows(
+        database.run(
                 "SELECT s.id FROM students s LEFT JOIN marks m ON s.id > m.student AND m.mark > 5"
                         + " WHERE s.id < 3");
         assertEquals(
@@ -284,5 +386,50 @@ class JoinTest {
         return events.stream()
                 .filter(e -> e instanceof TraceEvent.RowGiven(int step, var row) && step == number)
                 .count();
+    }
+
+    @Test
+    void eachWayLooksAtDifferentRows() {
+        database.run("CREATE INDEX by_student ON marks (student)");
+        String sql = "SELECT * FROM students s LEFT JOIN marks m ON s.id = m.student";
+        events.clear();
+        database.joinWith(JoinMethod.NESTED_LOOP);
+        database.run(sql);
+        assertEquals(4 * 5, given(1), "every mark for every student");
+
+        events.clear();
+        database.joinWith(JoinMethod.HASH);
+        database.run(sql);
+        assertEquals(5, given(1), "every mark once");
+        assertEquals(1, count(new TraceEvent.HashStored(2, List.of("NULL"), 0)));
+        assertEquals(1, count(new TraceEvent.HashStored(2, List.of("1"), 2)));
+        assertEquals(1, count(new TraceEvent.HashSearched(2, List.of("1"), 2)));
+        assertEquals(1, count(new TraceEvent.HashSearched(2, List.of("3"), 0)));
+
+        events.clear();
+        database.joinWith(JoinMethod.INDEX);
+        database.run(sql);
+        assertEquals(4, given(1), "only the marks that fit");
+        assertEquals(1, count(new TraceEvent.IndexSearched(1, "3")));
+        assertEquals(1, count(new TraceEvent.JoinAlone(2, true)));
+        assertTrue(
+                plan().contains(
+                                new TraceEvent.PlanStep(
+                                        1,
+                                        List.of(),
+                                        "read marks through index by_student where student is the value"
+                                                + " from the left")));
+    }
+
+    /** Nothing on the left, so there is no reason to read the right side. */
+    @Test
+    void anEmptyLeftSideReadsNothingElse() {
+        for (JoinMethod method : JoinMethod.values()) {
+            database.joinWith(method);
+            events.clear();
+            database.run("CREATE TABLE none" + method + " (id INT)");
+            database.run("SELECT * FROM none" + method + " n JOIN towns t ON n.id = t.id");
+            assertEquals(0, count(new TraceEvent.RowAsked(1)), method.words);
+        }
     }
 }

@@ -47,6 +47,7 @@ public final class Database implements AutoCloseable {
     private final Catalog catalog;
     private final Trace trace;
     private boolean useIndexes = true;
+    private JoinMethod joinMethod;
     private RuntimeException failure;
 
     /** Opens the database in this storage, or makes one if it is empty. Closes it at the end. */
@@ -67,6 +68,14 @@ public final class Database implements AutoCloseable {
      */
     public void useIndexes(boolean yes) {
         useIndexes = yes;
+    }
+
+    /**
+     * Joins in this way wherever it can be done, or with null in the way a simple rule chooses. The
+     * rows of an answer do not depend on it, only the time and, without an ORDER BY, their order.
+     */
+    public void joinWith(JoinMethod method) {
+        joinMethod = method;
     }
 
     /** All tables, sorted by name. */
@@ -96,7 +105,7 @@ public final class Database implements AutoCloseable {
         uses.add(select.table());
         for (Join join : select.joins()) uses.add(join.table());
         Scope scope = Scope.of(sql, uses, name -> table(sql, name));
-        var planner = new Planner(sql, scope, useIndexes, trace);
+        var planner = new Planner(sql, scope, useIndexes, joinMethod, trace);
         Planner.Query query = planner.select(select);
         var rows = new ArrayList<List<Value>>();
         for (List<Value> row = query.top().next(); row != null; row = query.top().next()) {
@@ -241,7 +250,7 @@ public final class Database implements AutoCloseable {
 
     private Result update(String sql, Statement.Update update) {
         Table table = table(sql, update.table());
-        var planner = new Planner(sql, Scope.of(sql, table), useIndexes, trace);
+        var planner = new Planner(sql, Scope.of(sql, table), useIndexes, joinMethod, trace);
         var places = new Place[table.columns().size()];
         var formulas = new Formula[places.length];
         for (Assignment assignment : update.assignments()) {
@@ -272,7 +281,8 @@ public final class Database implements AutoCloseable {
     private Result delete(String sql, Statement.Delete delete) {
         Table table = table(sql, delete.table());
         Planner.Picked picked =
-                new Planner(sql, Scope.of(sql, table), useIndexes, trace).pick(delete.where());
+                new Planner(sql, Scope.of(sql, table), useIndexes, joinMethod, trace)
+                        .pick(delete.where());
         var change = new Change(table);
         long rows = 0;
         for (var row = picked.top().next(); row != null; row = picked.top().next()) {

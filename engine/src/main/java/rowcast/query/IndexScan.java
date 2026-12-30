@@ -13,6 +13,7 @@ import rowcast.row.RowStore;
 import rowcast.row.Value;
 import rowcast.sql.SqlWriter;
 import rowcast.sql.SyntaxNode.ColumnType;
+import rowcast.trace.TraceEvent;
 
 /**
  * Finds the rows with one value in one column through an index, and reads only those. The index
@@ -20,26 +21,46 @@ import rowcast.sql.SyntaxNode.ColumnType;
  */
 final class IndexScan extends Source {
     private final RowStore rows;
-    private final Cursor cursor; // Null if no row can have the value.
+    private final Index index;
+    private final ColumnType type;
+    private Cursor cursor; // Null if no row can have the value.
 
+    /** Finds the rows with this value. */
     IndexScan(Table table, Index index, Value value, Plan plan) {
-        super(label(table, index, value), plan);
-        rows = table.rows();
-        Value key = keyFor(table.columns().get(index.column()).type(), value);
-        cursor = key == null ? null : index.tree().scan(KeyRange.exactly(key));
+        this(table, index, " = " + SqlWriter.write(value), plan);
+        cursor = cursorFor(value);
     }
 
-    private static String label(Table table, Index index, Value value) {
+    /** For a join, which calls {@link #search} for each row on its left. */
+    IndexScan(Table table, Index index, Plan plan) {
+        this(table, index, " is the value from the left", plan);
+    }
+
+    private IndexScan(Table table, Index index, String wanted, Plan plan) {
+        super(label(table, index) + wanted, plan);
+        this.rows = table.rows();
+        this.index = index;
+        this.type = table.columns().get(index.column()).type();
+    }
+
+    private static String label(Table table, Index index) {
         String column = table.columns().get(index.column()).name();
         String name = index.primaryKey() ? "its primary key" : "index " + index.name();
-        return "read "
-                + table.name()
-                + " through "
-                + name
-                + " where "
-                + column
-                + " = "
-                + SqlWriter.write(value);
+        return "read " + table.name() + " through " + name + " where " + column;
+    }
+
+    /** Starts again with another value. */
+    void search(Value value) {
+        begin();
+        if (trace().on()) {
+            trace().emit(new TraceEvent.IndexSearched(number(), SqlWriter.write(value)));
+        }
+        cursor = cursorFor(value);
+    }
+
+    private Cursor cursorFor(Value value) {
+        Value key = keyFor(type, value);
+        return key == null ? null : index.tree().scan(KeyRange.exactly(key));
     }
 
     /**

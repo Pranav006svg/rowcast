@@ -40,9 +40,14 @@ abstract class Step {
 
     /** Goes back to the first row. */
     final void restart() {
-        ended = false;
+        begin();
         if (trace.on()) trace.emit(new TraceEvent.StepRestarted(number));
         rewind();
+    }
+
+    /** Allows more rows after the end. */
+    final void begin() {
+        ended = false;
     }
 
     /** Only steps that read a table are ever asked for this. */

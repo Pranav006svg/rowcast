@@ -40,6 +40,24 @@ final class Values {
         };
     }
 
+    /**
+     * Numbers that are equal can look different: 2, 2.0 and 2.00. This gives the same value for all
+     * of them, so that a hash table finds them in one place.
+     */
+    static Value sameForEqual(Value value) {
+        if (!(value instanceof Value.Decimal(BigDecimal number))) return value;
+        BigDecimal shortest = number.stripTrailingZeros();
+        boolean whole = shortest.scale() <= 0;
+        if (whole && (long) shortest.precision() - shortest.scale() <= 19) {
+            try {
+                return new Value.Int(shortest.longValueExact());
+            } catch (ArithmeticException tooLarge) {
+                // Then no integer is equal to it.
+            }
+        }
+        return new Value.Decimal(shortest);
+    }
+
     static BigDecimal decimal(Value number) {
         return switch (number) {
             case Value.Int(long whole) -> BigDecimal.valueOf(whole);

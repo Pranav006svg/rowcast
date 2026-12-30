@@ -32,6 +32,21 @@ public sealed interface TraceEvent {
     /** The step was asked and has no more rows. */
     record RowsEnded(int step) implements TraceEvent {}
 
+    /** How this join will be done, and why. */
+    record JoinChosen(int step, String method, String why) implements TraceEvent {}
+
+    /**
+     * A hash join stored a row of its right table under this key, where this many rows are now. 0
+     * means that it was thrown away, because its key has a null.
+     */
+    record HashStored(int step, List<String> key, int rows) implements TraceEvent {}
+
+    /** A hash join looked for the partners of its left row, and this many rows have the key. */
+    record HashSearched(int step, List<String> key, int rows) implements TraceEvent {}
+
+    /** A step that reads through an index was told to look for this value. */
+    record IndexSearched(int step, String key) implements TraceEvent {}
+
     /** The step was told to begin again. A nested loop does this for each row on its left. */
     record StepRestarted(int step) implements TraceEvent {}
 

@@ -37,12 +37,14 @@ final class Planner {
     private final String sql;
     private final Scope scope;
     private final boolean useIndexes;
+    private final JoinMethod joinMethod;
     private final Plan plan;
 
-    Planner(String sql, Scope scope, boolean useIndexes, Trace trace) {
+    Planner(String sql, Scope scope, boolean useIndexes, JoinMethod joinMethod, Trace trace) {
         this.sql = sql;
         this.scope = scope;
         this.useIndexes = useIndexes;
+        this.joinMethod = joinMethod;
         this.plan = new Plan(trace);
     }
 
@@ -77,7 +79,7 @@ final class Planner {
                 }
             }
         }
-        var joins = new Joins();
+        var joins = new Joins(joinMethod, useIndexes);
         for (int i = 0; i < select.joins().size(); i++) {
             SyntaxNode.Join join = select.joins().get(i);
             var on = new Binder(sql, scope.upTo(i + 2), "ON", aliases);
