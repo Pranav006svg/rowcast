@@ -22,6 +22,14 @@ tasks.register<JavaExec>("parseExample") {
     mainClass = "rowcast.experiment.sql.ParseExample"
 }
 
+tasks.register<JavaExec>("measureJoins") {
+    description = "Measures nested loop, hash join and index join on small and large tables."
+    group = "verification"
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "rowcast.experiment.sql.MeasureJoins"
+    args(layout.buildDirectory.file("joins.db").get().asFile.path)
+}
+
 val conditions = layout.buildDirectory.file("conditions.txt")
 
 val randomConditions by tasks.registering(JavaExec::class) {
