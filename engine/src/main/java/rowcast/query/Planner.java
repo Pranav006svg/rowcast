@@ -137,8 +137,11 @@ final class Planner {
                 by = item(select.items(), number, by);
             }
             by = aliases.replaceIn(by, scope);
+            boolean named = by != key.by(); // Then a constant is no mistake, only useless.
             Formula formula = binder.bind(by);
-            if (formula instanceof Formula.Constant) throw constant("GROUP BY", key.by(), formula);
+            if (!named && formula instanceof Formula.Constant) {
+                throw constant("GROUP BY", key.by(), formula);
+            }
             grouping.addKey(formula, SqlWriter.write(by));
         }
         return grouping;
@@ -200,14 +203,15 @@ final class Planner {
                 keys.add(new Sort.Key(outputs.get(place), key.descending(), names.get(place)));
                 continue;
             }
-            // A name from AS wins if it stands alone: ORDER BY total. Inside of a larger
-            // expression,
-            // a column of a table wins. That is what SQLite does as well.
+            // A name from AS wins if it stands alone, as in ORDER BY total. Inside of a larger
+            // expression a column of a table wins. SQLite does the same.
             Expression named =
                     key.by() instanceof Expression.Column column ? aliases.value(column) : null;
             Formula by = binder.bind(named != null ? named : aliases.replaceIn(key.by(), scope));
             String text = SqlWriter.write(key.by());
-            if (by instanceof Formula.Constant) throw constant("ORDER BY", key.by(), by);
+            if (named == null && by instanceof Formula.Constant) {
+                throw constant("ORDER BY", key.by(), by);
+            }
             keys.add(new Sort.Key(by, key.descending(), text));
         }
         return keys;

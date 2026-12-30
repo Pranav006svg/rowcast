@@ -151,6 +151,16 @@ class GroupTest {
                 rows("SELECT id % 2 + 1 AS p, COUNT(*) FROM students GROUP BY p ORDER BY p"));
     }
 
+    /** A written 'city' is probably a mistake, but the name of a column of the result is not. */
+    @Test
+    void aConstantColumnCanBeUsedByItsName() {
+        String select = "SELECT 'all' AS what, COUNT(*) FROM students ";
+        for (String how :
+                new String[] {"GROUP BY what", "GROUP BY 1", "ORDER BY what", "ORDER BY 1"}) {
+            assertEquals("'all', 5", rows(select + how));
+        }
+    }
+
     /** 1.5 and 1.50 are equal. Which one is shown must not depend on which came first. */
     @Test
     void equalNumbersAreOneGroup() {
