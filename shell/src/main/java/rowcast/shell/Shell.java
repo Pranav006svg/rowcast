@@ -10,6 +10,7 @@ import rowcast.catalog.Column;
 import rowcast.catalog.Index;
 import rowcast.catalog.Table;
 import rowcast.query.Database;
+import rowcast.query.JoinMethod;
 import rowcast.query.Result;
 import rowcast.sql.Letters;
 import rowcast.sql.SqlException;
@@ -32,6 +33,8 @@ final class Shell implements AutoCloseable {
               .tables        the tables, their columns and indexes
               .steps on      show how each query runs, row by row (.steps off to stop)
               .indexes off   read whole tables, to see what an index saves (.indexes on again)
+              .join loop     join with a nested loop (or: .join hash, .join index)
+              .join auto     let a simple rule choose again
               .check         read everything and look for damage
               .quit          leave\
             """;
@@ -41,6 +44,8 @@ final class Shell implements AutoCloseable {
     private final Steps steps = new Steps();
     private final StringBuilder text = new StringBuilder();
     private boolean showSteps;
+    private JoinMethod asked; // Null if the engine chooses.
+    private final List<TraceEvent.JoinChosen> otherwise = new ArrayList<>();
     private final Set<Integer> pages = new HashSet<>(); // The ones the last statement looked at.
     private boolean finished;
     private boolean failed;
@@ -53,7 +58,15 @@ final class Shell implements AutoCloseable {
     private void happened(TraceEvent event) {
         if (event instanceof TraceEvent.PoolHit(int page, int frame)) pages.add(page);
         if (event instanceof TraceEvent.PoolMiss(int page, int frame)) pages.add(page);
+        if (event instanceof TraceEvent.JoinChosen join) {
+            if (asked != null && !join.method().equals(asked.words)) otherwise.add(join);
+        }
         if (showSteps) steps.happened(event);
+    }
+
+    private void joinWith(JoinMethod method) {
+        asked = method;
+        database.joinWith(method);
     }
 
     /**
@@ -139,6 +152,10 @@ final class Shell implements AutoCloseable {
             case ".steps off" -> showSteps = false;
             case ".indexes on" -> database.useIndexes(true);
             case ".indexes off" -> database.useIndexes(false);
+            case ".join loop" -> joinWith(JoinMethod.NESTED_LOOP);
+            case ".join hash" -> joinWith(JoinMethod.HASH);
+            case ".join index" -> joinWith(JoinMethod.INDEX);
+            case ".join auto" -> joinWith(null);
             case ".check" ->
                     attempt(() -> {
                         database.check();
@@ -172,11 +189,15 @@ final class Shell implements AutoCloseable {
         attempt(() -> {
             pages.clear();
             steps.clear();
+            otherwise.clear();
             Result result = database.run(sql);
             int visited = pages.size();
             // There is no log yet, so this is what keeps a change if the window is closed.
             if (!(result instanceof Result.Rows)) database.flush();
             if (showSteps) steps.lines().forEach(this::print);
+            for (var join : otherwise) {
+                print("Step " + join.step() + " is a " + join.method() + ": " + join.why() + ".");
+            }
             switch (result) {
                 case Result.Created(String what) -> print("Made " + what + ".");
                 case Result.Changed(String how, long rows) ->
@@ -221,23 +242,35 @@ final class Shell implements AutoCloseable {
 
         private final List<TraceEvent.PlanStep> plan = new ArrayList<>();
         private final List<TraceEvent> events = new ArrayList<>();
+        private long[] given = {}; // How many rows each step gave.
         private int left;
 
         void clear() {
             plan.clear();
             events.clear();
+            given = new long[0];
             left = 0;
         }
 
         void happened(TraceEvent event) {
             switch (event) {
-                case TraceEvent.PlanStep step -> plan.add(step);
+                case TraceEvent.PlanStep step -> {
+                    plan.add(step);
+                    given = new long[plan.size()];
+                }
                 case TraceEvent.RowAsked asked -> keep(event);
                 case TraceEvent.ConditionTested tested -> keep(event);
-                case TraceEvent.RowGiven given -> keep(event);
+                case TraceEvent.RowGiven(int step, var values) -> {
+                    given[step]++;
+                    keep(event);
+                }
                 case TraceEvent.RowsEnded ended -> keep(event);
                 case TraceEvent.StepRestarted again -> keep(event);
                 case TraceEvent.JoinAlone alone -> keep(event);
+                case TraceEvent.HashStored stored -> keep(event);
+                case TraceEvent.HashSearched searched -> keep(event);
+                case TraceEvent.IndexSearched searched -> keep(event);
+                case TraceEvent.RowGrouped grouped -> keep(event);
                 default -> {}
             }
         }
@@ -263,6 +296,35 @@ final class Shell implements AutoCloseable {
                             case TraceEvent.RowsEnded(int step) -> line(depths, step, "-> no more");
                             case TraceEvent.StepRestarted(int step) ->
                                     line(depths, step, "from the start again");
+                            case TraceEvent.HashStored(int step, var key, int rows) ->
+                                    line(
+                                            depths,
+                                            step,
+                                            rows == 0
+                                                    ? "   NULL fits nothing, so not stored"
+                                                    : "   stored under "
+                                                            + String.join(", ", key)
+                                                            + ", which now has "
+                                                            + count(rows, "row"));
+                            case TraceEvent.HashSearched(int step, var key, int rows) ->
+                                    line(
+                                            depths,
+                                            step,
+                                            "   look under "
+                                                    + String.join(", ", key)
+                                                    + ": "
+                                                    + count(rows, "row"));
+                            case TraceEvent.IndexSearched(int step, var key) ->
+                                    line(depths, step, "look up " + key);
+                            case TraceEvent.RowGrouped(int step, var keys, boolean isNew) ->
+                                    line(
+                                            depths,
+                                            step,
+                                            keys.isEmpty()
+                                                    ? "   into the one group"
+                                                    : "   into "
+                                                            + (isNew ? "a new group " : "group ")
+                                                            + String.join(", ", keys));
                             case TraceEvent.JoinAlone(int step, boolean kept) ->
                                     line(
                                             depths,
@@ -272,6 +334,14 @@ final class Shell implements AutoCloseable {
                         });
             }
             if (left > 0) lines.add("... and " + left + " more lines");
+            if (plan.size() > 1) {
+                var tables = plan.stream().filter(step -> step.below().isEmpty());
+                lines.add("");
+                lines.add(
+                        "Rows looked at: "
+                                + tables.map(step -> given[step.step()] + " by step " + step.step())
+                                        .collect(Collectors.joining(", ")));
+            }
             if (!plan.isEmpty()) lines.add("");
             return lines.stream().map(String::stripTrailing).collect(Collectors.toList());
         }

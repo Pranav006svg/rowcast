@@ -135,6 +135,8 @@ class ShellTest {
                         1    -> no more
                         2  -> no more
 
+                        Rows looked at: 2 by step 0
+
                         +\
                         """),
                 shown);
@@ -143,6 +145,66 @@ class ShellTest {
         assertTrue(type("SELECT id FROM t WHERE id = 2;").contains("read all of t"));
         type(".steps off");
         assertTrue(type("SELECT id FROM t WHERE id = 2;").startsWith("+"));
+    }
+
+    /** The rows looked at are what differs, so they are at the end of each. */
+    @Test
+    void theWayToJoinCanBeChosenAndSeen() {
+        type("CREATE TABLE s (id INT PRIMARY KEY); CREATE TABLE m (student INT, mark INT);");
+        type("INSERT INTO s VALUES (1), (2); INSERT INTO m VALUES (1, 90), (NULL, 5), (1, 70);");
+        String sql = "SELECT id, mark FROM s LEFT JOIN m ON id = student;";
+        type(".steps on", ".join hash");
+        String shown = type(sql);
+        assertTrue(
+                shown.startsWith(
+                        """
+                        3  work out id, mark
+                        2    left join with a hash table on id = student
+                        0      read all of s
+                        1      read all of m
+
+                        3  next?
+                        2    next?
+                        0      next?
+                        0      -> 1
+                        1      next?
+                        1      -> 1, 90
+                        2       stored under 1, which now has 1 row
+                        1      next?
+                        1      -> NULL, 5
+                        2       NULL fits nothing, so not stored
+                        1      next?
+                        1      -> 1, 70
+                        2       stored under 1, which now has 2 rows
+                        1      next?
+                        1      -> no more
+                        2       look under 1: 2 rows
+                        2    -> 1, 1, 90
+                        """),
+                shown);
+        assertTrue(shown.contains("2       look under 2: 0 rows\n2       no partner, so NULLs"));
+        assertTrue(shown.contains("Rows looked at: 2 by step 0, 3 by step 1\n"), shown);
+
+        type(".join loop");
+        shown = type(sql);
+        assertTrue(shown.contains("1      from the start again\n"), shown);
+        assertTrue(shown.contains("Rows looked at: 2 by step 0, 6 by step 1\n"), shown);
+
+        type(".join index");
+        assertTrue(type(sql).contains("Step 2 is a hash join: there is no index on m that fits"));
+        type("CREATE INDEX i ON m (student);");
+        shown = type(sql);
+        assertTrue(shown.contains("1      look up 2\n"), shown);
+        assertTrue(shown.contains("Rows looked at: 2 by step 0, 2 by step 1\n"), shown);
+        assertFalse(shown.contains("Step 2 is"));
+
+        type(".join auto");
+        assertTrue(type(sql).contains("with a hash table"));
+        shown = type("SELECT student, COUNT(*) FROM m GROUP BY student;");
+        assertTrue(shown.contains("1       into a new group NULL\n"), shown);
+        assertTrue(shown.contains("1       into group 1\n"), shown);
+        assertTrue(type("SELECT COUNT(*) FROM m;").contains("into the one group"));
+        assertTrue(type(".join sideways").contains("There is no command"));
     }
 
     @Test
