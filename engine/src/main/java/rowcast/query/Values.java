@@ -58,6 +58,18 @@ final class Values {
         return new Value.Decimal(shortest);
     }
 
+    /**
+     * Of 1.5 and 1.50, which are equal, always the first. Without this, the one that a group shows
+     * would depend on which came first.
+     */
+    static Value shorter(Value a, Value b) {
+        boolean second =
+                a instanceof Value.Decimal(BigDecimal x)
+                        && b instanceof Value.Decimal(BigDecimal y)
+                        && y.scale() < x.scale();
+        return second ? b : a;
+    }
+
     static BigDecimal decimal(Value number) {
         return switch (number) {
             case Value.Int(long whole) -> BigDecimal.valueOf(whole);

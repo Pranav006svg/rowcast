@@ -28,6 +28,17 @@ public sealed interface Expression extends SyntaxNode.SelectItem {
     record Between(Expression operand, Expression low, Expression high, boolean negated, Span span)
             implements Expression {}
 
+    /** A function over all rows of a group. The argument is null for the star in COUNT(*). */
+    record Call(Function function, Expression argument, Span span) implements Expression {}
+
+    enum Function {
+        COUNT,
+        SUM,
+        AVG,
+        MIN,
+        MAX
+    }
+
     enum Operator {
         OR("OR"),
         AND("AND"),
@@ -66,6 +77,7 @@ public sealed interface Expression extends SyntaxNode.SelectItem {
                 yield all;
             }
             case Between between -> List.of(between.operand, between.low, between.high);
+            case Call call -> call.argument == null ? List.of() : List.of(call.argument);
         };
     }
 }

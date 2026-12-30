@@ -6,6 +6,7 @@ import java.util.stream.Collectors;
 import rowcast.catalog.Column;
 import rowcast.row.Value;
 import rowcast.sql.Expression;
+import rowcast.sql.Expression.Function;
 import rowcast.sql.Expression.Operator;
 import rowcast.sql.SqlException;
 import rowcast.sql.SqlWriter;
@@ -24,13 +25,20 @@ final class Binder {
     private final Scope scope;
     private final String clause;
     private final Aliases aliases;
+    private final Grouping grouping;
 
     /** Clause is the part of the statement, such as WHERE. Aliases are only for error messages. */
     Binder(String sql, Scope scope, String clause, Aliases aliases) {
+        this(sql, scope, clause, aliases, null);
+    }
+
+    /** With a grouping, the formulas are for the rows that come out of a {@link Group}. */
+    Binder(String sql, Scope scope, String clause, Aliases aliases, Grouping grouping) {
         this.sql = sql;
         this.scope = scope;
         this.clause = clause;
         this.aliases = aliases;
+        this.grouping = grouping;
     }
 
     /** For the VALUES of an INSERT, where no row exists yet. */
@@ -44,6 +52,10 @@ final class Binder {
     }
 
     Formula bind(Expression expression) {
+        if (grouping != null) {
+            Formula known = grouping.find(expression);
+            if (known != null) return known;
+        }
         Formula formula =
                 switch (expression) {
                     case Expression.Literal(Value value, var span) ->
@@ -56,6 +68,7 @@ final class Binder {
                     case Expression.In in -> in(in);
                     case Expression.Between between -> between(between);
                     case Expression.Binary binary -> binary(binary);
+                    case Expression.Call call -> throw error(call, noFunctionHere(call));
                 };
         for (Formula child : formula.children()) {
             if (!(child instanceof Formula.Constant)) return formula;
@@ -99,6 +112,7 @@ final class Binder {
                             + " here too");
         }
         int place = scope.place(column);
+        if (grouping != null) throw notGrouped(column, column.name());
         return new Formula.Field(place, scope.column(place).type());
     }
 
@@ -113,6 +127,53 @@ final class Binder {
     static String someOf(List<String> names) {
         String some = names.stream().limit(12).collect(Collectors.joining(", "));
         return names.size() > 12 ? some + " and " + (names.size() - 12) + " more" : some;
+    }
+
+    // Groups
+
+    /** Checks a function over the rows of a group. Only for rows that are not grouped yet. */
+    Aggregate aggregate(Expression.Call call) {
+        String text = SqlWriter.write(call);
+        Place place = Place.of(sql, call);
+        if (call.argument() == null) return new Aggregate(call.function(), null, place, text);
+        boolean needsNumbers = call.function() == Function.SUM || call.function() == Function.AVG;
+        var inside =
+                new Binder(sql, scope, call.function().name(), aliases); // Named in its errors.
+        Formula argument =
+                needsNumbers
+                        ? inside.number(call.argument(), call.function().name())
+                        : inside.bind(call.argument());
+        return new Aggregate(call.function(), argument, place, text);
+    }
+
+    private String noFunctionHere(Expression.Call call) {
+        String text = describe(call);
+        for (Function function : Function.values()) {
+            if (clause.equals(function.name())) {
+                return text
+                        + " cannot stand inside of "
+                        + clause
+                        + ", which needs a value of each row";
+            }
+        }
+        String advice =
+                switch (clause) {
+                    case "WHERE" -> ". WHERE picks rows before they are grouped. Use HAVING";
+                    case "GROUP BY" -> ", because the groups must exist first";
+                    default -> "";
+                };
+        return clause + " cannot use " + text + advice;
+    }
+
+    SqlException notGrouped(SyntaxNode node, String column) {
+        return error(
+                node,
+                "the rows of a group can have different values in "
+                        + column
+                        + ", so it is not clear which one to use. Add it to GROUP BY, or use a"
+                        + " function such as MAX("
+                        + SqlWriter.name(column)
+                        + ")");
     }
 
     // Types

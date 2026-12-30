@@ -5,6 +5,7 @@ import java.util.stream.Collectors;
 import rowcast.row.Value;
 import rowcast.sql.Expression.Between;
 import rowcast.sql.Expression.Binary;
+import rowcast.sql.Expression.Call;
 import rowcast.sql.Expression.Column;
 import rowcast.sql.Expression.In;
 import rowcast.sql.Expression.IsNull;
@@ -86,6 +87,15 @@ public final class SqlWriter {
             out.append(" ON ").append(write(join.on()));
         }
         out.append(where(select.where()));
+        if (!select.groups().isEmpty()) {
+            out.append(
+                    select.groups().stream()
+                            .map(key -> write(key.by()))
+                            .collect(Collectors.joining(", ", " GROUP BY ", "")));
+        }
+        if (select.having() != null) {
+            out.append(" HAVING ").append(write(select.having().condition()));
+        }
         if (!select.order().isEmpty()) {
             out.append(
                     select.order().stream()
@@ -158,6 +168,11 @@ public final class SqlWriter {
                 append(out, between.low(), SUM);
                 append(out.append(" AND "), between.high(), SUM);
             }
+            case Call call -> {
+                out.append(call.function());
+                if (call.argument() == null) out.append("(*)");
+                else list(out, List.of(call.argument()));
+            }
         }
         if (brackets) out.append(')');
     }
@@ -199,6 +214,7 @@ public final class SqlWriter {
             case IsNull isNull -> COMPARISON;
             case In in -> COMPARISON;
             case Between between -> COMPARISON;
+            case Call call -> PRIMARY;
             case Binary binary ->
                     switch (binary.operator()) {
                         case OR -> OR;

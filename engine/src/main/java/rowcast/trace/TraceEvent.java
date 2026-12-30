@@ -47,6 +47,9 @@ public sealed interface TraceEvent {
     /** A step that reads through an index was told to look for this value. */
     record IndexSearched(int step, String key) implements TraceEvent {}
 
+    /** A row went into the group with these keys, which may have just been made. */
+    record RowGrouped(int step, List<String> keys, boolean isNew) implements TraceEvent {}
+
     /** The step was told to begin again. A nested loop does this for each row on its left. */
     record StepRestarted(int step) implements TraceEvent {}
 

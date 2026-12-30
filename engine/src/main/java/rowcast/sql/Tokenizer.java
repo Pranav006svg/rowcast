@@ -14,9 +14,9 @@ public final class Tokenizer {
     static final Set<String> KEYWORDS =
             Set.of(
                     "AND", "AS", "ASC", "BETWEEN", "BY", "CREATE", "DELETE", "DESC", "FALSE",
-                    "FROM", "IN", "INDEX", "INNER", "INSERT", "INTO", "IS", "JOIN", "KEY", "LEFT",
-                    "LIMIT", "NOT", "NULL", "ON", "OR", "ORDER", "OUTER", "PRIMARY", "SELECT",
-                    "SET", "TABLE", "TRUE", "UPDATE", "VALUES", "WHERE");
+                    "FROM", "GROUP", "HAVING", "IN", "INDEX", "INNER", "INSERT", "INTO", "IS",
+                    "JOIN", "KEY", "LEFT", "LIMIT", "NOT", "NULL", "ON", "OR", "ORDER", "OUTER",
+                    "PRIMARY", "SELECT", "SET", "TABLE", "TRUE", "UPDATE", "VALUES", "WHERE");
 
     /** Reading a number takes longer the more digits it has, much longer for a million. */
     private static final int MAX_DIGITS = 1_000;

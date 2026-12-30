@@ -3,6 +3,7 @@ package rowcast.sql;
 import java.math.BigDecimal;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,7 +12,9 @@ import java.util.Map;
 import rowcast.row.Value;
 import rowcast.sql.Expression.Between;
 import rowcast.sql.Expression.Binary;
+import rowcast.sql.Expression.Call;
 import rowcast.sql.Expression.Column;
+import rowcast.sql.Expression.Function;
 import rowcast.sql.Expression.In;
 import rowcast.sql.Expression.IsNull;
 import rowcast.sql.Expression.Literal;
@@ -21,6 +24,8 @@ import rowcast.sql.Expression.Operator;
 import rowcast.sql.SyntaxNode.AllColumns;
 import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.ColumnType;
+import rowcast.sql.SyntaxNode.GroupKey;
+import rowcast.sql.SyntaxNode.Having;
 import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
@@ -75,7 +80,7 @@ public final class Parser {
     private static final String END = "the end of the statement";
 
     private static final List<String> AFTER_TABLE =
-            List.of("INNER", "LEFT", "JOIN", "ON", "WHERE", "ORDER", "LIMIT");
+            List.of("INNER", "LEFT", "JOIN", "ON", "WHERE", "GROUP", "HAVING", "ORDER", "LIMIT");
 
     private static final List<Operator> COMPARISONS =
             List.of(
@@ -269,6 +274,13 @@ public final class Parser {
         }
 
         Where where = where();
+        var groups = new ArrayList<GroupKey>();
+        if (accept("GROUP", "GROUP BY")) {
+            require("BY");
+            do groups.add(groupKey());
+            while (accept(",", COMMA));
+        }
+        Having having = accept("HAVING") ? having() : null;
         var order = new ArrayList<SortKey>();
         if (accept("ORDER", "ORDER BY")) {
             require("BY");
@@ -277,7 +289,8 @@ public final class Parser {
         }
         Limit limit = accept("LIMIT") ? limit() : null;
         return node(
-                new Statement.Select(items, table, joins, where, order, limit, spanFrom(start)));
+                new Statement.Select(
+                        items, table, joins, where, groups, having, order, limit, spanFrom(start)));
     }
 
     /** A name for a column needs AS. Without it, a forgotten comma would look like a name. */
@@ -344,6 +357,16 @@ public final class Parser {
             require("ON");
             joins.add(node(new Join(left, table, expression(), spanFrom(start))));
         }
+    }
+
+    private GroupKey groupKey() {
+        int start = token.span().start();
+        return node(new GroupKey(expression(), spanFrom(start)));
+    }
+
+    private Having having() {
+        int start = previous.span().start();
+        return node(new Having(expression(), spanFrom(start)));
     }
 
     private SortKey sortKey() {
@@ -496,12 +519,49 @@ public final class Parser {
         if (accept("FALSE", VALUE)) return literal(new Value.Bool(false), start);
         if (token.kind() != Kind.NAME) throw unexpected();
         String name = advance().value();
-        if (token.is("(")) throw error("Rowcast has no functions yet, only columns and operators");
+        if (token.is("(")) return call(start);
         if (!token.is(".")) return node(new Column(null, name, spanFrom(start)));
         Name table = new Name(name, previous.span());
         advance();
         String column = nameToken("the name of a column").value();
         return node(new Column(table, column, spanFrom(start)));
+    }
+
+    /**
+     * After the name of a function. The names are not keywords, so a column may be called count.
+     */
+    private Expression call(int start) {
+        Function function = null;
+        for (Function each : Function.values()) {
+            if (each.name().equals(Tokenizer.capitals(previous.value()))) function = each;
+        }
+        if (function == null) {
+            throw new SqlException(sql, previous.span(), noFunction(previous.value()));
+        }
+        openBracket();
+        Expression argument = null;
+        if (function != Function.COUNT || !accept("*")) {
+            if (token.is("*"))
+                throw error("only COUNT can take *. " + function + " needs a column");
+            if (Tokenizer.capitals(token.value()).equals("DISTINCT")) {
+                throw error("Rowcast has no DISTINCT yet");
+            }
+            goDeeper();
+            argument = or();
+            nesting--;
+        }
+        closeBracket();
+        return node(new Call(function, argument, spanFrom(start)));
+    }
+
+    private static String noFunction(String name) {
+        List<String> all = Arrays.stream(Function.values()).map(Function::name).toList();
+        String meant = Spelling.closestName(name, all);
+        return "there is no function "
+                + name
+                + (meant == null
+                        ? ". Rowcast has " + String.join(", ", all)
+                        : ". Did you mean " + meant + "?");
     }
 
     private Expression number(String sign, int start) {
@@ -695,7 +755,9 @@ public final class Parser {
 
     /** Words that never stand inside brackets, so the bracket was meant to end before them. */
     private boolean startsNextPart() {
-        return List.of("VALUES", "SET", "FROM", "JOIN", "LEFT", "INNER", "WHERE", "ORDER", "LIMIT")
+        return List.of(
+                        "VALUES", "SET", "FROM", "JOIN", "LEFT", "INNER", "WHERE", "GROUP",
+                        "HAVING", "ORDER", "LIMIT")
                 .stream()
                 .anyMatch(token::is);
     }

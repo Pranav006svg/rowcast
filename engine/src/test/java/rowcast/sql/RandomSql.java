@@ -1,8 +1,10 @@
 package rowcast.sql;
 
+import java.lang.reflect.Method;
 import java.lang.reflect.RecordComponent;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 import java.util.function.Supplier;
@@ -11,6 +13,8 @@ import rowcast.sql.Expression.Operator;
 import rowcast.sql.SyntaxNode.AllColumns;
 import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.ColumnType;
+import rowcast.sql.SyntaxNode.GroupKey;
+import rowcast.sql.SyntaxNode.Having;
 import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
@@ -92,6 +96,8 @@ final class RandomSql {
                             tableUse(),
                             random.nextInt(3) > 0 ? List.of() : some(this::join, 3),
                             where(),
+                            random.nextInt(3) > 0 ? List.of() : some(this::groupKey, 3),
+                            random.nextInt(4) > 0 ? null : new Having(expression(3), NOWHERE),
                             random.nextBoolean() ? List.of() : some(this::sortKey, 3),
                             random.nextBoolean() ? null : new Limit(random.nextInt(100), NOWHERE),
                             NOWHERE);
@@ -143,6 +149,10 @@ final class RandomSql {
         return new Join(random.nextBoolean(), tableUse(), expression(3), NOWHERE);
     }
 
+    private GroupKey groupKey() {
+        return new GroupKey(expression(2), NOWHERE);
+    }
+
     private SortKey sortKey() {
         return new SortKey(expression(2), random.nextBoolean(), NOWHERE);
     }
@@ -156,13 +166,19 @@ final class RandomSql {
         }
         Supplier<Expression> below = () -> expression(depth - 1);
         boolean negated = random.nextBoolean();
-        return switch (random.nextInt(12)) {
+        return switch (random.nextInt(13)) {
             case 0 -> new Expression.Negate(below.get(), NOWHERE);
             case 1, 2 -> new Expression.Not(below.get(), NOWHERE);
             case 3 -> new Expression.IsNull(below.get(), negated, NOWHERE);
             case 4 -> new Expression.In(below.get(), some(below, 3), negated, NOWHERE);
             case 5 ->
                     new Expression.Between(below.get(), below.get(), below.get(), negated, NOWHERE);
+            case 6 -> {
+                var functions = Expression.Function.values();
+                var function = functions[random.nextInt(functions.length)];
+                boolean star = function == Expression.Function.COUNT && random.nextBoolean();
+                yield new Expression.Call(function, star ? null : below.get(), NOWHERE);
+            }
             default -> {
                 var operators = Operator.values();
                 var operator = operators[random.nextInt(operators.length)];
@@ -267,6 +283,14 @@ final class RandomSql {
                     expression(words, join.on());
                 }
                 where(words, select.where());
+                if (!select.groups().isEmpty()) {
+                    add(words, "GROUP", "BY");
+                    list(words, select.groups().stream().map(GroupKey::by).toList());
+                }
+                if (select.having() != null) {
+                    words.add("HAVING");
+                    expression(words, select.having().condition());
+                }
                 if (!select.order().isEmpty()) add(words, "ORDER", "BY");
                 for (var key : select.order()) {
                     expression(words, key.by());
@@ -355,6 +379,13 @@ final class RandomSql {
                 words.add("AND");
                 expression(words, between.high());
             }
+            case Expression.Call(var function, var argument, var span) -> {
+                String name = function.name();
+                add(words, random.nextBoolean() ? name : name.toLowerCase(), "(");
+                if (argument == null) words.add("*");
+                else expression(words, argument);
+                words.add(")");
+            }
         }
         words.add(")");
     }
@@ -385,19 +416,45 @@ final class RandomSql {
      * cannot be forgotten here.
      */
     static String withoutPlaces(Object node) {
+        var text = new StringBuilder();
+        withoutPlaces(node, text);
+        return text.toString();
+    }
+
+    /** The parts of each kind of node that are not places. Asking Java each time is slow. */
+    private static final ClassValue<List<Method>> PARTS =
+            new ClassValue<>() {
+                @Override
+                protected List<Method> computeValue(Class<?> type) {
+                    return Arrays.stream(type.getRecordComponents())
+                            .filter(part -> part.getType() != Span.class)
+                            .map(RecordComponent::getAccessor)
+                            .toList();
+                }
+            };
+
+    /** Into one builder, because joining the texts of each level copies them again and again. */
+    private static void withoutPlaces(Object node, StringBuilder text) {
         if (node instanceof List<?> list) {
-            return list.stream().map(RandomSql::withoutPlaces).toList().toString();
-        }
-        if (!(node instanceof Record) || node instanceof Value) return String.valueOf(node);
-        var text = new StringBuilder(node.getClass().getSimpleName()).append("(");
-        for (RecordComponent part : node.getClass().getRecordComponents()) {
-            if (part.getType() == Span.class) continue;
-            try {
-                text.append(withoutPlaces(part.getAccessor().invoke(node))).append(" ");
-            } catch (ReflectiveOperationException e) {
-                throw new AssertionError(e);
+            text.append('[');
+            for (int i = 0; i < list.size(); i++) {
+                if (i > 0) text.append(", ");
+                withoutPlaces(list.get(i), text);
             }
+            text.append(']');
+        } else if (!(node instanceof Record) || node instanceof Value) {
+            text.append(node);
+        } else {
+            text.append(node.getClass().getSimpleName()).append('(');
+            for (Method part : PARTS.get(node.getClass())) {
+                try {
+                    withoutPlaces(part.invoke(node), text);
+                } catch (ReflectiveOperationException e) {
+                    throw new AssertionError(e);
+                }
+                text.append(' ');
+            }
+            text.append(')');
         }
-        return text.append(")").toString();
     }
 }

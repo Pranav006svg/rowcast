@@ -109,6 +109,8 @@ public final class RandomConditions {
                                             .map(RandomConditions::withBrackets)
                                             .collect(Collectors.joining(", ", "(", ")"));
                     // Without brackets around the first side, so that swapAndOr can find it.
+                    case Expression.Call call -> // These conditions are for single rows.
+                            throw new IllegalArgumentException(SqlWriter.write(call));
                     case Expression.Between between ->
                             withBrackets(between.operand())
                                     + (between.negated() ? " NOT BETWEEN " : " BETWEEN ")

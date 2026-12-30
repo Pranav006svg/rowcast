@@ -5,6 +5,8 @@ import java.util.Arrays;
 import java.util.List;
 import rowcast.sql.SyntaxNode.AllColumns;
 import rowcast.sql.SyntaxNode.Assignment;
+import rowcast.sql.SyntaxNode.GroupKey;
+import rowcast.sql.SyntaxNode.Having;
 import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
@@ -45,6 +47,8 @@ public record Outline(String label, Span span, List<Outline> children) {
             case NewRow row -> "row";
             case Assignment assignment -> "SET";
             case Where where -> "WHERE";
+            case GroupKey key -> "GROUP BY";
+            case Having having -> "HAVING";
             case SortKey key -> key.descending() ? "ORDER BY, descending" : "ORDER BY";
             case Limit limit -> "LIMIT " + limit.rows();
             case Expression.Literal literal -> SqlWriter.write(literal);
@@ -55,6 +59,7 @@ public record Outline(String label, Span span, List<Outline> children) {
             case Expression.IsNull isNull -> isNull.negated() ? "IS NOT NULL" : "IS NULL";
             case Expression.In in -> in.negated() ? "NOT IN" : "IN";
             case Expression.Between between -> between.negated() ? "NOT BETWEEN" : "BETWEEN";
+            case Expression.Call call -> call.function() + (call.argument() == null ? "(*)" : "");
         };
     }
 
@@ -82,6 +87,8 @@ public record Outline(String label, Span span, List<Outline> children) {
                 all.add(select.table());
                 all.addAll(select.joins());
                 if (select.where() != null) all.add(select.where());
+                all.addAll(select.groups());
+                if (select.having() != null) all.add(select.having());
                 all.addAll(select.order());
                 if (select.limit() != null) all.add(select.limit());
                 yield all;
@@ -90,6 +97,8 @@ public record Outline(String label, Span span, List<Outline> children) {
             case NewRow row -> row.values();
             case Assignment assignment -> List.of(assignment.column(), assignment.value());
             case Where where -> List.of(where.condition());
+            case GroupKey key -> List.of(key.by());
+            case Having having -> List.of(having.condition());
             case SortKey key -> List.of(key.by());
             case Expression expression -> expression.children();
             case Name name -> List.of();

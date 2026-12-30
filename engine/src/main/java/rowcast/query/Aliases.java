@@ -73,6 +73,9 @@ final class Aliases {
                             replaceIn(high, scope),
                             negated,
                             span);
+            case Expression.Call(var function, var argument, var span) ->
+                    new Expression.Call(
+                            function, argument == null ? null : replaceIn(argument, scope), span);
         };
     }
 }

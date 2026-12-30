@@ -108,6 +108,28 @@ class ParserTest {
                         "SELECT s . age + 1 AS total, m .* FROM students s INNER JOIN marks AS m"
                                 + " ON s.id = m.student LEFT OUTER JOIN towns ON true AND town"
                                 + " WHERE x"));
+        assertEquals(
+                """
+                SELECT
+                  column town
+                  COUNT(*)
+                  +
+                    MAX
+                      column age
+                    1
+                  column count
+                  table students
+                  GROUP BY
+                    column town
+                  HAVING
+                    >
+                      COUNT
+                        column count
+                      2
+                """,
+                draw(
+                        "SELECT town, count(*), Max (age) + 1, count FROM students"
+                                + " GROUP BY town HAVING COUNT(count) > 2"));
         String quoted = "SELECT a FROM t \"right\" JOIN u AS using ON a = b";
         assertEquals(
                 "SELECT a FROM t AS right JOIN u AS using ON a = b",
@@ -424,7 +446,7 @@ class ParserTest {
         fails(
                 "SELECT a FROM t WHERE a > 1 ODER BY a",
                 """
-                Line 1, column 29: expected an operator, ORDER BY, LIMIT or the end of the statement, but found ODER. Did you mean ORDER?
+                Line 1, column 29: expected an operator, GROUP BY, HAVING, ORDER BY, LIMIT or the end of the statement, but found ODER. Did you mean ORDER?
                 SELECT a FROM t WHERE a > 1 ODER BY a
                                             ^
                 """);
@@ -450,6 +472,9 @@ class ParserTest {
                         "SELECT a FROM t ORDER YB a|BY",
                         "SELECT a FROM t ORDER BY a DECS|DESC",
                         "SELECT a FROM t LIMT 5|LIMIT",
+                        "SELECT a FROM t GROPU BY a|GROUP",
+                        "SELECT a FROM t WHERE a = 1 GRUOP BY a|GROUP",
+                        "SELECT a FROM t GROUP BY a HAVNG a = 1|HAVING",
                         "SELECT a FROM t JION u ON a = b|JOIN",
                         "SELECT a FROM t s JION u ON a = b|JOIN",
                         "SELECT a FROM t LEFT JION u ON a = b|JOIN",
@@ -545,7 +570,7 @@ class ParserTest {
         fails(
                 "SELECT * FROM t WHERE a = 'it's",
                 """
-                Line 1, column 31: expected an operator, ORDER BY, LIMIT or the end of the statement, but found s. To write a ' inside a text, write it twice: 'it''s'.
+                Line 1, column 31: expected an operator, GROUP BY, HAVING, ORDER BY, LIMIT or the end of the statement, but found s. To write a ' inside a text, write it twice: 'it''s'.
                 SELECT * FROM t WHERE a = 'it's
                                               ^
                 """);
@@ -595,6 +620,10 @@ class ParserTest {
                 "SELECT a FROM t WHERE a IN    | an opening bracket",
                 "SELECT a FROM t WHERE a BETWEEN 1 | an operator or AND",
                 "SELECT a FROM t WHERE a BETWEEN 1 AND | a column or a value",
+                "SELECT a FROM t GROUP         | BY",
+                "SELECT a FROM t GROUP BY      | a column or a value",
+                "SELECT a FROM t HAVING        | a column or a value",
+                "SELECT MAX(                   | a column or a value",
                 "SELECT a FROM t ORDER         | BY",
                 "SELECT a FROM t ORDER BY      | a column or a value",
                 "SELECT a FROM t LIMIT         | a whole number",
@@ -656,7 +685,14 @@ class ParserTest {
                 "SELECT a FROM t, u                 | 15 | To read several tables, write FROM a JOIN b ON a.id = b.id.",
                 "SELECT a. FROM t WHERE 1           | 10 | but found the keyword FROM.",
                 "SELECT a FROM t;;                  | 16 | but found a semicolon.",
-                "SELECT count(*) FROM t             | 12 | Rowcast has no functions yet",
+                "SELECT total(a) FROM t             | 7  | Rowcast has COUNT, SUM, AVG, MIN, MAX",
+                "SELECT cuont(*) FROM t             | 7  | Did you mean COUNT?",
+                "SELECT SUM(*) FROM t               | 11 | only COUNT can take *",
+                "SELECT COUNT() FROM t              | 13 | expected *, a column or a value, but",
+                "SELECT COUNT(DISTINCT a) FROM t    | 13 | Rowcast has no DISTINCT yet",
+                "SELECT MAX(a, b) FROM t            | 12 | expected an operator or a closing bracket",
+                "SELECT a FROM t HAVING a GROUP BY a | 25 | but found the keyword GROUP",
+                "SELECT a FROM t GROUP BY a WHERE a | 27 | but found the keyword WHERE",
                 "SELECT a FROM t LIMIT -1           | 22 | expected a whole number, but found -.",
                 "SELECT a FROM t LIMIT 1.5          | 22 | but found the number 1.5.",
                 "SELECT a FROM t; SELECT b FROM t   | 17 | Rowcast runs one statement at a time.",

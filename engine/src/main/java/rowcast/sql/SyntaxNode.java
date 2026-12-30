@@ -20,6 +20,8 @@ public sealed interface SyntaxNode
                 SyntaxNode.NewRow,
                 SyntaxNode.Assignment,
                 SyntaxNode.Where,
+                SyntaxNode.GroupKey,
+                SyntaxNode.Having,
                 SyntaxNode.SortKey,
                 SyntaxNode.Limit {
     Span span();
@@ -53,6 +55,12 @@ public sealed interface SyntaxNode
     record Assignment(Name column, Expression value, Span span) implements SyntaxNode {}
 
     record Where(Expression condition, Span span) implements SyntaxNode {}
+
+    /** One key of a GROUP BY. */
+    record GroupKey(Expression by, Span span) implements SyntaxNode {}
+
+    /** Like WHERE, but for whole groups. */
+    record Having(Expression condition, Span span) implements SyntaxNode {}
 
     /** One key of an ORDER BY. */
     record SortKey(Expression by, boolean descending, Span span) implements SyntaxNode {}

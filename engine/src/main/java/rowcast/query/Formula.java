@@ -38,6 +38,36 @@ sealed interface Formula {
         return false;
     }
 
+    /**
+     * Whether two formulas are written alike, apart from where they stand: age + 1 after SELECT is
+     * the same as age + 1 after GROUP BY. Null is only the same as null.
+     */
+    static boolean same(Formula a, Formula b) {
+        if (a == null || b == null) return a == b;
+        if (a.getClass() != b.getClass() || a.children().size() != b.children().size()) {
+            return false;
+        }
+        boolean alike =
+                switch (a) {
+                    case Constant constant -> constant.equals(b);
+                    case Field field -> field.equals(b);
+                    case Arithmetic sum -> sum.operator == ((Arithmetic) b).operator;
+                    case Compare compare -> compare.operator == ((Compare) b).operator;
+                    case IsNull isNull -> isNull.negated == ((IsNull) b).negated;
+                    case In in -> in.negated == ((In) b).negated;
+                    case Between between -> between.negated == ((Between) b).negated;
+                    case ToDecimal same -> true;
+                    case Negate same -> true;
+                    case And same -> true;
+                    case Or same -> true;
+                    case Not same -> true;
+                };
+        for (int i = 0; alike && i < a.children().size(); i++) {
+            alike = same(a.children().get(i), b.children().get(i));
+        }
+        return alike;
+    }
+
     record Constant(Value value, ColumnType type) implements Formula {
         @Override
         public Value of(List<Value> row) {
@@ -145,18 +175,8 @@ sealed interface Formula {
                         case REMAINDER -> x.remainder(y);
                         default -> throw new IllegalStateException("not arithmetic");
                     };
-            if (result.precision() > MAX_DIGITS || result.scale() > MAX_DIGITS) {
-                throw place.error("this decimal needs more than " + MAX_DIGITS + " digits");
-            }
+            checkDigits(result, place);
             return new Value.Decimal(result);
-        }
-
-        /** 1 / 3.0 is 0.33333333333333333333, and 7.5 / 2 is 3.75 without zeros at the end. */
-        private static BigDecimal divide(BigDecimal x, BigDecimal y) {
-            int scale = Math.max(DIVISION_DIGITS, x.scale());
-            BigDecimal result = x.divide(y, scale, RoundingMode.HALF_UP).stripTrailingZeros();
-            int least = Math.max(x.scale(), y.scale());
-            return result.scale() < least ? result.setScale(least) : result;
         }
 
         @Override
@@ -341,6 +361,19 @@ sealed interface Formula {
                     case GREATER_OR_EQUAL -> order >= 0;
                     default -> throw new IllegalStateException("not a comparison: " + operator);
                 });
+    }
+
+    /** 1 / 3.0 is 0.33333333333333333333, and 7.5 / 2 is 3.75 without zeros at the end. */
+    static BigDecimal divide(BigDecimal x, BigDecimal y) {
+        int scale = Math.max(DIVISION_DIGITS, x.scale());
+        BigDecimal result = x.divide(y, scale, RoundingMode.HALF_UP).stripTrailingZeros();
+        int least = Math.max(x.scale(), y.scale());
+        return result.scale() < least ? result.setScale(least) : result;
+    }
+
+    static void checkDigits(BigDecimal number, Place place) {
+        if (number.precision() <= MAX_DIGITS && number.scale() <= MAX_DIGITS) return;
+        throw place.error("this decimal needs more than " + MAX_DIGITS + " digits");
     }
 
     private static RuntimeException outOfRange(Place place, String sum) {

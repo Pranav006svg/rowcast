@@ -19,12 +19,14 @@ public sealed interface Statement extends SyntaxNode {
     /** Where is null if it was not written. Then all rows go. */
     record Delete(Name table, Where where, Span span) implements Statement {}
 
-    /** Where and limit are null, and joins and order are empty, if they were not written. */
+    /** What was not written is null, or an empty list. */
     record Select(
             List<SelectItem> items,
             TableUse table,
             List<Join> joins,
             Where where,
+            List<GroupKey> groups,
+            Having having,
             List<SortKey> order,
             Limit limit,
             Span span)

@@ -23,7 +23,9 @@ import rowcast.trace.Trace;
  * limit
  * work out the columns
  * sort
- * filter
+ * filter, for HAVING
+ * group
+ * filter, for WHERE
  * scan or index scan, or joins of several scans
  * </pre>
  */
@@ -50,7 +52,8 @@ final class Planner {
 
     Query select(Statement.Select select) {
         var aliases = new Aliases(sql, select.items());
-        var binder = new Binder(sql, scope, "SELECT", aliases);
+        Grouping grouping = grouping(select, aliases);
+        var binder = new Binder(sql, scope, "SELECT", aliases, grouping);
         var outputs = new ArrayList<Formula>();
         var names = new ArrayList<String>();
         for (SyntaxNode.SelectItem item : select.items()) {
@@ -61,7 +64,10 @@ final class Planner {
                     for (Scope.Use use : uses) {
                         for (int i = 0; i < use.table().columns().size(); i++) {
                             Column column = use.table().columns().get(i);
-                            outputs.add(new Formula.Field(use.first() + i, column.type()));
+                            Formula field = new Formula.Field(use.first() + i, column.type());
+                            if (grouping != null) field = grouping.key(field);
+                            if (field == null) throw binder.notGrouped(all, column.name());
+                            outputs.add(field);
                             names.add(column.name());
                         }
                     }
@@ -86,7 +92,12 @@ final class Planner {
             joins.add(scope.uses().get(i + 1), join.left(), conditions(join.on(), on));
         }
         List<Condition> conditions = conditions(select.where(), aliases);
-        List<Sort.Key> keys = sortKeys(select.order(), outputs, names, aliases);
+        List<Condition> having = List.of();
+        if (select.having() != null) {
+            Expression condition = aliases.replaceIn(select.having().condition(), scope);
+            having = conditions(condition, new Binder(sql, scope, "HAVING", aliases, grouping));
+        }
+        List<Sort.Key> keys = sortKeys(select.order(), outputs, names, aliases, grouping);
 
         // Everything is checked. From here on the steps are made, from the bottom up.
         Step top;
@@ -96,6 +107,8 @@ final class Planner {
             top = joins.over(new TableScan(scope.uses().getFirst().table(), plan), plan);
             if (!conditions.isEmpty()) top = new Filter(top, "rows", conditions, plan);
         }
+        if (grouping != null) top = grouping.over(top, plan);
+        if (!having.isEmpty()) top = new Filter(top, "groups", having, plan);
         if (!keys.isEmpty()) top = new Sort(top, keys, plan);
         top = new Projection(top, outputs, names, plan);
         if (select.limit() != null) top = new Limit(top, select.limit().rows(), plan);
@@ -105,12 +118,71 @@ final class Planner {
         return new Query(top, names, types);
     }
 
+    /** Null if the rows stay as they are: no GROUP BY, no HAVING and no function anywhere. */
+    private Grouping grouping(Statement.Select select, Aliases aliases) {
+        boolean needed = !select.groups().isEmpty() || select.having() != null;
+        for (SyntaxNode.SelectItem item : select.items()) {
+            if (item instanceof Expression expression) needed |= Grouping.hasCall(expression);
+            if (item instanceof SyntaxNode.Named named) needed |= Grouping.hasCall(named.value());
+        }
+        for (SyntaxNode.SortKey key : select.order()) needed |= Grouping.hasCall(key.by());
+        if (!needed) return null;
+
+        var binder = new Binder(sql, scope, "GROUP BY", aliases);
+        var grouping = new Grouping(new Binder(sql, scope, "SELECT", aliases));
+        for (SyntaxNode.GroupKey key : select.groups()) {
+            Expression by = key.by();
+            // As in MySQL, GROUP BY 2 means the second column of the result.
+            if (by instanceof Expression.Literal(Value.Int(long number), var span)) {
+                by = item(select.items(), number, by);
+            }
+            by = aliases.replaceIn(by, scope);
+            Formula formula = binder.bind(by);
+            if (formula instanceof Formula.Constant) throw constant("GROUP BY", key.by(), formula);
+            grouping.addKey(formula, SqlWriter.write(by));
+        }
+        return grouping;
+    }
+
+    private Expression item(List<SyntaxNode.SelectItem> items, long number, Expression written) {
+        boolean star = items.stream().anyMatch(item -> item instanceof SyntaxNode.AllColumns);
+        if (number >= 1 && number <= items.size() && !star) {
+            return switch (items.get((int) number - 1)) {
+                case SyntaxNode.Named named -> named.value();
+                case Expression expression -> expression;
+                case SyntaxNode.AllColumns all -> throw new IllegalStateException("no star here");
+            };
+        }
+        throw new SqlException(
+                sql,
+                written.span(),
+                "GROUP BY "
+                        + number
+                        + " means a column of the result"
+                        + (star ? ", which does not work with *" : ", which has " + items.size()));
+    }
+
+    private SqlException constant(String clause, Expression written, Formula formula) {
+        boolean isText = formula.type() == ColumnType.TEXT;
+        String verb = clause.equals("ORDER BY") ? "sort" : "group";
+        String advice = isText ? ". To " + verb + " by a column, leave out the quotes" : "";
+        return new SqlException(
+                sql,
+                written.span(),
+                clause
+                        + " needs a column, but "
+                        + SqlWriter.write(written)
+                        + " is the same for every row"
+                        + advice);
+    }
+
     private List<Sort.Key> sortKeys(
             List<SyntaxNode.SortKey> order,
             List<Formula> outputs,
             List<String> names,
-            Aliases aliases) {
-        var binder = new Binder(sql, scope, "ORDER BY", aliases);
+            Aliases aliases,
+            Grouping grouping) {
+        var binder = new Binder(sql, scope, "ORDER BY", aliases, grouping);
         var keys = new ArrayList<Sort.Key>();
         for (SyntaxNode.SortKey key : order) {
             // As in MySQL, ORDER BY 2 means the second column of the result.
@@ -135,17 +207,7 @@ final class Planner {
                     key.by() instanceof Expression.Column column ? aliases.value(column) : null;
             Formula by = binder.bind(named != null ? named : aliases.replaceIn(key.by(), scope));
             String text = SqlWriter.write(key.by());
-            if (by instanceof Formula.Constant) {
-                boolean isText = by.type() == ColumnType.TEXT;
-                String advice = isText ? ". To sort by a column, leave out the quotes" : "";
-                throw new SqlException(
-                        sql,
-                        key.by().span(),
-                        "ORDER BY needs a column, but "
-                                + text
-                                + " is the same for every row"
-                                + advice);
-            }
+            if (by instanceof Formula.Constant) throw constant("ORDER BY", key.by(), by);
             keys.add(new Sort.Key(by, key.descending(), text));
         }
         return keys;
