@@ -135,11 +135,11 @@ class SqliteTest {
         if (!expected.isEmpty()) withRows++;
     }
 
-    private static List<List<Object>> firsts(List<List<Object>> rows, int columns) {
+    static List<List<Object>> firsts(List<List<Object>> rows, int columns) {
         return rows.stream().map(row -> row.subList(0, columns)).toList();
     }
 
-    private static List<String> anyOrder(List<List<Object>> rows) {
+    static List<String> anyOrder(List<List<Object>> rows) {
         return rows.stream().map(String::valueOf).sorted().toList();
     }
 
@@ -190,7 +190,7 @@ class SqliteTest {
 
     // Answers in one form: whole numbers, fractions, texts and nulls, as SQLite has them
 
-    private static List<List<Object>> rows(Database database, String sql) {
+    static List<List<Object>> rows(Database database, String sql) {
         var rows = new ArrayList<List<Object>>();
         for (List<Value> row : ((Result.Rows) database.run(sql)).rows()) {
             var values = new ArrayList<Object>();
@@ -210,7 +210,7 @@ class SqliteTest {
         return rows;
     }
 
-    private static List<List<Object>> rows(Connection sqlite, String sql) throws SQLException {
+    static List<List<Object>> rows(Connection sqlite, String sql) throws SQLException {
         var rows = new ArrayList<List<Object>>();
         try (var statement = sqlite.createStatement();
                 ResultSet result = statement.executeQuery(sql)) {
@@ -234,7 +234,7 @@ class SqliteTest {
         return number == 0 ? 0.0 : number;
     }
 
-    private static void execute(Connection sqlite, String sql) throws SQLException {
+    static void execute(Connection sqlite, String sql) throws SQLException {
         try (var statement = sqlite.createStatement()) {
             statement.execute(sql);
         }

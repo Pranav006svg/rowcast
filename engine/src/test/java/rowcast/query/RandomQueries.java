@@ -51,6 +51,12 @@ final class RandomQueries {
         }
     }
 
+    /** Only for expressions, over these columns. */
+    RandomQueries(Random random, List<Field> fields) {
+        this.random = random;
+        this.fields.addAll(fields);
+    }
+
     private <T> T pick(T[] all) {
         return all[random.nextInt(all.length)];
     }
