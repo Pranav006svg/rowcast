@@ -44,8 +44,8 @@ export async function tryMistakes({ out, testClasses, libraries, mistakes }) {
     await run("javac", ["-d", classes, ...sources(source)]);
     const path = [classes, compiledTests, libraries].join(delimiter);
     let quick = await test(path, "--exclude-tag");
-    // Broken code can run forever. Then the first test class alone has to notice it.
-    if (quick.killed && testClasses.length > 1) {
+    // Broken code can run forever or stop everything. Then the first test class alone has to notice it.
+    if ((quick.killed || Number.isNaN(quick.failed)) && testClasses.length > 1) {
       quick = { ...(await test(path, "--exclude-tag", testClasses.slice(0, 1))), endless: true };
     }
     if (change && quick.end !== 0) return { name, ...quick };
@@ -67,9 +67,9 @@ export async function tryMistakes({ out, testClasses, libraries, mistakes }) {
       ["-Xmx1g", "--enable-native-access=ALL-UNNAMED", "-cp", path, "org.junit.platform.console.ConsoleLauncher", "execute",
         ...classes.flatMap((name) => ["--select-class", name]), tagOption, "slow",
         "--details=summary", "--disable-banner", "--disable-ansi-colors",
-        "--config", "junit.jupiter.execution.timeout.default=120s",
+        "--config", "junit.jupiter.execution.timeout.default=60s",
         "--config", "junit.jupiter.execution.timeout.thread.mode.default=SEPARATE_THREAD"],
-      { timeout: 240_000, maxBuffer: 1 << 26 },
+      { timeout: 100_000, maxBuffer: 1 << 26 },
     ).catch((error) => error);
     const text = String(result.stdout ?? "");
     const count = (what) => Number(text.match(new RegExp(`(\\d+) tests ${what}`))?.[1] ?? NaN);
@@ -101,7 +101,7 @@ export async function tryMistakes({ out, testClasses, libraries, mistakes }) {
     const good = number === 0 ? failed === 0 && passed > 0 : failed > 0 || (stopped && end !== 0);
     if (!good) missed++;
     const how = stopped ? "the test run broke down" : `${failed} of ${failed + passed} tests failed`
-      + (endless ? " (all test classes together did not end)" : "");
+      + (endless ? " (all test classes together did not come to an end)" : "");
     const noticed = new Set(reasons.map((reason) => reason.split(".")[0]));
     const by = testClasses.length > 1 && number > 0 && good ? `, noticed by ${[...noticed].join(" and ")}` : "";
     console.log(`${good ? "ok    " : "MISSED"} ${name}: ${how}${by}`);

@@ -46,6 +46,14 @@ tasks.register<Exec>("breakQueries") {
     commandLine("node", "experiments/sql/break-queries.mjs", testLibraries.asPath)
 }
 
+tasks.register<Exec>("breakJoins") {
+    description = "Puts mistakes into a copy of the joins and groups and fails if the tests miss one."
+    group = "verification"
+    dependsOn(":engine:testClasses")
+    workingDir = rootDir
+    commandLine("node", "experiments/sql/break-joins.mjs", testLibraries.asPath)
+}
+
 tasks.register<Exec>("breakParser") {
     description = "Puts mistakes into a copy of the parser and fails if the tests miss one."
     group = "verification"

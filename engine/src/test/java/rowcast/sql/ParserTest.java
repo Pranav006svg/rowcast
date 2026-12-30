@@ -873,7 +873,7 @@ class ParserTest {
     // Very deep and very long
 
     @ParameterizedTest
-    @ValueSource(strings = {"(", "NOT ", "- ", "a IN (", "NOT (", "-("})
+    @ValueSource(strings = {"(", "NOT ", "- ", "a IN (", "NOT (", "-(", "MAX("})
     void deepNestingIsRefusedAndNotACrash(String part) {
         String start = "SELECT * FROM t WHERE ";
         for (int depth : new int[] {201, 10_000, 1_000_000}) {
@@ -914,6 +914,7 @@ class ParserTest {
                 List.of(
                         "(".repeat(nesting) + "a" + ")".repeat(nesting),
                         "a IN (".repeat(nesting) + "a" + ")".repeat(nesting),
+                        "MAX(".repeat(nesting) + "a" + ")".repeat(nesting),
                         "NOT ".repeat(nesting)
                                 + "a"
                                 + " OR a".repeat(Parser.MAX_HEIGHT - 1 - nesting),
