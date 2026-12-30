@@ -77,7 +77,7 @@ SELECT name FORM students
             ^
 ```
 
-20,000 random statements, each written in two ways, gave the same tree back. For 20,000 random conditions without brackets, SQLite gave the same answer when Rowcast's grouping was added as brackets. 33 mistakes put into the parser on purpose were [all caught](bench/results/2026-12-28-parser.md).
+20,000 random statements, each written in two ways, gave the same tree back. For 20,000 random conditions without brackets, SQLite gave the same answer when Rowcast's grouping was added as brackets. [How it was tested](bench/results/2026-12-28-parser.md). 46 mistakes put into the parser on purpose were [all caught](bench/results/2026-12-30-joins.md#do-the-tests-notice-a-broken-join).
 
 **The index.** Page reads to find one row by its key, with nothing in memory:
 
