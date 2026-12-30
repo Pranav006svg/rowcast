@@ -3,15 +3,14 @@ package rowcast.query;
 import java.util.ArrayList;
 import java.util.List;
 import rowcast.row.Value;
-import rowcast.trace.Trace;
 
 /** Makes the row that was asked for between SELECT and FROM: some columns, or sums with them. */
 final class Projection extends Step {
     private final Step below;
     private final List<Formula> outputs;
 
-    Projection(Step below, List<Formula> outputs, List<String> names, Trace trace) {
-        super(below, "work out " + String.join(", ", names), trace);
+    Projection(Step below, List<Formula> outputs, List<String> names, Plan plan) {
+        super("work out " + String.join(", ", names), plan, below);
         this.below = below;
         this.outputs = outputs;
     }

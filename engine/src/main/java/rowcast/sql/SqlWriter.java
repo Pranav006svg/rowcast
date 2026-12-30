@@ -80,7 +80,11 @@ public final class SqlWriter {
     private static String select(Statement.Select select) {
         var out = new StringBuilder("SELECT ");
         out.append(select.items().stream().map(SqlWriter::item).collect(Collectors.joining(", ")));
-        out.append(" FROM ").append(name(select.table().text()));
+        out.append(" FROM ").append(table(select.table()));
+        for (SyntaxNode.Join join : select.joins()) {
+            out.append(join.left() ? " LEFT JOIN " : " JOIN ").append(table(join.table()));
+            out.append(" ON ").append(write(join.on()));
+        }
         out.append(where(select.where()));
         if (!select.order().isEmpty()) {
             out.append(
@@ -100,9 +104,20 @@ public final class SqlWriter {
 
     private static String item(SelectItem item) {
         return switch (item) {
-            case SyntaxNode.AllColumns all -> "*";
+            case SyntaxNode.AllColumns all -> star(all);
+            case SyntaxNode.Named named ->
+                    write(named.value()) + " AS " + name(named.name().text());
             case Expression expression -> write(expression);
         };
+    }
+
+    static String star(SyntaxNode.AllColumns all) {
+        return all.table() == null ? "*" : name(all.table().text()) + ".*";
+    }
+
+    static String table(SyntaxNode.TableUse use) {
+        String table = name(use.table().text());
+        return use.shortName() == null ? table : table + " AS " + name(use.shortName().text());
     }
 
     public static String write(Expression expression) {
@@ -122,7 +137,10 @@ public final class SqlWriter {
         if (brackets) out.append('(');
         switch (expression) {
             case Literal literal -> out.append(write(literal.value()));
-            case Column column -> out.append(name(column.name()));
+            case Column column -> {
+                if (column.table() != null) out.append(name(column.table().text())).append('.');
+                out.append(name(column.name()));
+            }
             case Negate negate -> negate(out, negate.operand());
             case Not not -> append(out.append("NOT "), not.operand(), NOT);
             case Binary binary -> binary(out, binary, level(binary));
@@ -211,7 +229,7 @@ public final class SqlWriter {
     }
 
     /** With double quotes if the name needs them. */
-    static String name(String name) {
+    public static String name(String name) {
         return Tokenizer.isPlainName(name) ? name : '"' + name.replace("\"", "\"\"") + '"';
     }
 }

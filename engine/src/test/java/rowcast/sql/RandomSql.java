@@ -11,12 +11,15 @@ import rowcast.sql.Expression.Operator;
 import rowcast.sql.SyntaxNode.AllColumns;
 import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.ColumnType;
+import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
+import rowcast.sql.SyntaxNode.Named;
 import rowcast.sql.SyntaxNode.NewColumn;
 import rowcast.sql.SyntaxNode.NewRow;
 import rowcast.sql.SyntaxNode.SelectItem;
 import rowcast.sql.SyntaxNode.SortKey;
+import rowcast.sql.SyntaxNode.TableUse;
 import rowcast.sql.SyntaxNode.Where;
 
 /**
@@ -86,7 +89,8 @@ final class RandomSql {
             default ->
                     new Statement.Select(
                             some(this::item, 4),
-                            name(),
+                            tableUse(),
+                            random.nextInt(3) > 0 ? List.of() : some(this::join, 3),
                             where(),
                             random.nextBoolean() ? List.of() : some(this::sortKey, 3),
                             random.nextBoolean() ? null : new Limit(random.nextInt(100), NOWHERE),
@@ -123,7 +127,20 @@ final class RandomSql {
     }
 
     private SelectItem item() {
-        return random.nextInt(4) == 0 ? new AllColumns(NOWHERE) : expression(3);
+        return switch (random.nextInt(8)) {
+            case 0 -> new AllColumns(null, NOWHERE);
+            case 1 -> new AllColumns(name(), NOWHERE);
+            case 2 -> new Named(expression(3), name(), NOWHERE);
+            default -> expression(3);
+        };
+    }
+
+    private TableUse tableUse() {
+        return new TableUse(name(), random.nextBoolean() ? name() : null, NOWHERE);
+    }
+
+    private Join join() {
+        return new Join(random.nextBoolean(), tableUse(), expression(3), NOWHERE);
     }
 
     private SortKey sortKey() {
@@ -133,7 +150,8 @@ final class RandomSql {
     Expression expression(int depth) {
         if (depth == 0 || random.nextInt(6) == 0) {
             return random.nextInt(3) == 0
-                    ? new Expression.Column(name().text(), NOWHERE)
+                    ? new Expression.Column(
+                            random.nextInt(3) == 0 ? name() : null, name().text(), NOWHERE)
                     : new Expression.Literal(value(), NOWHERE);
         }
         Supplier<Expression> below = () -> expression(depth - 1);
@@ -223,12 +241,31 @@ final class RandomSql {
             case Statement.Select select -> {
                 words.add("SELECT");
                 for (var item : select.items()) {
-                    if (item instanceof Expression e) expression(words, e);
-                    else words.add("*");
+                    switch (item) {
+                        case Expression e -> expression(words, e);
+                        case Named(var value, var name, var span) -> {
+                            expression(words, value);
+                            add(words, "AS", quoted(name));
+                        }
+                        case AllColumns(var table, var span) -> {
+                            if (table != null) add(words, quoted(table), ".");
+                            words.add("*");
+                        }
+                    }
                     words.add(",");
                 }
                 words.removeLast();
-                add(words, "FROM", quoted(select.table()));
+                words.add("FROM");
+                table(words, select.table());
+                for (var join : select.joins()) {
+                    if (join.left()) words.add("LEFT");
+                    else if (random.nextBoolean()) words.add("INNER");
+                    if (join.left() && random.nextBoolean()) words.add("OUTER");
+                    words.add("JOIN");
+                    table(words, join.table());
+                    words.add("ON");
+                    expression(words, join.on());
+                }
                 where(words, select.where());
                 if (!select.order().isEmpty()) add(words, "ORDER", "BY");
                 for (var key : select.order()) {
@@ -245,6 +282,13 @@ final class RandomSql {
         var text = new StringBuilder(space());
         for (String word : words) text.append(anyCapitals(word)).append(space());
         return text.toString();
+    }
+
+    private void table(List<String> words, TableUse use) {
+        words.add(quoted(use.table()));
+        if (use.shortName() == null) return;
+        if (random.nextBoolean()) words.add("AS");
+        words.add(quoted(use.shortName()));
     }
 
     private void where(List<String> words, Where where) {
@@ -273,7 +317,10 @@ final class RandomSql {
         words.add("(");
         switch (expression) {
             case Expression.Literal literal -> words.add(SqlWriter.write(literal));
-            case Expression.Column column -> words.add(quoted(new Name(column.name(), NOWHERE)));
+            case Expression.Column column -> {
+                if (column.table() != null) add(words, quoted(column.table()), ".");
+                words.add(quoted(new Name(column.name(), NOWHERE)));
+            }
             case Expression.Negate negate -> {
                 words.add("-");
                 expression(words, negate.operand());

@@ -20,9 +20,11 @@ import rowcast.sql.Spelling;
 import rowcast.sql.SqlException;
 import rowcast.sql.Statement;
 import rowcast.sql.SyntaxNode.Assignment;
+import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Name;
 import rowcast.sql.SyntaxNode.NewColumn;
 import rowcast.sql.SyntaxNode.NewRow;
+import rowcast.sql.SyntaxNode.TableUse;
 import rowcast.sql.Tokenizer;
 import rowcast.storage.BufferPool;
 import rowcast.storage.PageSpace;
@@ -90,7 +92,11 @@ public final class Database implements AutoCloseable {
     }
 
     private Result select(String sql, Statement.Select select) {
-        var planner = new Planner(sql, table(sql, select.table()), useIndexes, trace);
+        var uses = new ArrayList<TableUse>();
+        uses.add(select.table());
+        for (Join join : select.joins()) uses.add(join.table());
+        Scope scope = Scope.of(sql, uses, name -> table(sql, name));
+        var planner = new Planner(sql, scope, useIndexes, trace);
         Planner.Query query = planner.select(select);
         var rows = new ArrayList<List<Value>>();
         for (List<Value> row = query.top().next(); row != null; row = query.top().next()) {
@@ -195,7 +201,7 @@ public final class Database implements AutoCloseable {
         }
 
         var change = new Change(table);
-        var binder = new Binder(sql, null);
+        var binder = Binder.forNewRow(sql);
         for (NewRow row : insert.rows()) {
             checkCount(sql, table, targets, row);
             var values = new ArrayList<Value>();
@@ -235,7 +241,7 @@ public final class Database implements AutoCloseable {
 
     private Result update(String sql, Statement.Update update) {
         Table table = table(sql, update.table());
-        var planner = new Planner(sql, table, useIndexes, trace);
+        var planner = new Planner(sql, Scope.of(sql, table), useIndexes, trace);
         var places = new Place[table.columns().size()];
         var formulas = new Formula[places.length];
         for (Assignment assignment : update.assignments()) {
@@ -265,7 +271,8 @@ public final class Database implements AutoCloseable {
 
     private Result delete(String sql, Statement.Delete delete) {
         Table table = table(sql, delete.table());
-        Planner.Picked picked = new Planner(sql, table, useIndexes, trace).pick(delete.where());
+        Planner.Picked picked =
+                new Planner(sql, Scope.of(sql, table), useIndexes, trace).pick(delete.where());
         var change = new Change(table);
         long rows = 0;
         for (var row = picked.top().next(); row != null; row = picked.top().next()) {
@@ -302,7 +309,7 @@ public final class Database implements AutoCloseable {
     private static int column(String sql, Table table, Name name) {
         int column = table.column(name.text());
         if (column >= 0) return column;
-        throw Binder.noColumn(sql, name.span(), name.text(), table, false);
+        throw Scope.noColumn(sql, name.span(), name.text(), Scope.of(sql, table).uses(), false);
     }
 
     private static SqlException twice(String sql, Name name) {

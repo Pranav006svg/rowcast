@@ -106,7 +106,7 @@ class SqliteTest {
     private Database open(Path file, boolean useIndexes) {
         var trace =
                 Trace.to(event -> {
-                    if (event instanceof TraceEvent.PlanStep(int step, int below, var label)
+                    if (event instanceof TraceEvent.PlanStep(int step, var below, var label)
                             && label.contains(" through ")) throughIndex++;
                 });
         var database = new Database(new FileStorage(file), 6, trace);

@@ -13,7 +13,6 @@ import rowcast.row.RowStore;
 import rowcast.row.Value;
 import rowcast.sql.SqlWriter;
 import rowcast.sql.SyntaxNode.ColumnType;
-import rowcast.trace.Trace;
 
 /**
  * Finds the rows with one value in one column through an index, and reads only those. The index
@@ -23,8 +22,8 @@ final class IndexScan extends Source {
     private final RowStore rows;
     private final Cursor cursor; // Null if no row can have the value.
 
-    IndexScan(Table table, Index index, Value value, Trace trace) {
-        super(label(table, index, value), trace);
+    IndexScan(Table table, Index index, Value value, Plan plan) {
+        super(label(table, index, value), plan);
         rows = table.rows();
         Value key = keyFor(table.columns().get(index.column()).type(), value);
         cursor = key == null ? null : index.tree().scan(KeyRange.exactly(key));

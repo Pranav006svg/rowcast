@@ -236,6 +236,8 @@ final class Shell implements AutoCloseable {
                 case TraceEvent.ConditionTested tested -> keep(event);
                 case TraceEvent.RowGiven given -> keep(event);
                 case TraceEvent.RowsEnded ended -> keep(event);
+                case TraceEvent.StepRestarted again -> keep(event);
+                case TraceEvent.JoinAlone alone -> keep(event);
                 default -> {}
             }
         }
@@ -247,17 +249,25 @@ final class Shell implements AutoCloseable {
 
         List<String> lines() {
             var lines = new ArrayList<String>();
-            for (var step : plan.reversed()) lines.add(line(step.step(), step.label()));
+            var depths = new int[plan.size()];
+            if (!plan.isEmpty()) draw(plan.getLast(), 0, depths, lines);
             if (!plan.isEmpty()) lines.add("");
             for (TraceEvent event : events) {
                 lines.add(
                         switch (event) {
-                            case TraceEvent.RowAsked(int step) -> line(step, "next?");
+                            case TraceEvent.RowAsked(int step) -> line(depths, step, "next?");
                             case TraceEvent.ConditionTested(int step, var condition, var answer) ->
-                                    line(step, "   " + condition + " is " + answer);
+                                    line(depths, step, "   " + condition + " is " + answer);
                             case TraceEvent.RowGiven(int step, var values) ->
-                                    line(step, "-> " + String.join(", ", values));
-                            case TraceEvent.RowsEnded(int step) -> line(step, "-> no more");
+                                    line(depths, step, "-> " + String.join(", ", values));
+                            case TraceEvent.RowsEnded(int step) -> line(depths, step, "-> no more");
+                            case TraceEvent.StepRestarted(int step) ->
+                                    line(depths, step, "from the start again");
+                            case TraceEvent.JoinAlone(int step, boolean kept) ->
+                                    line(
+                                            depths,
+                                            step,
+                                            "   no partner, " + (kept ? "so NULLs" : "dropped"));
                             default -> throw new IllegalStateException("not kept: " + event);
                         });
             }
@@ -266,8 +276,15 @@ final class Shell implements AutoCloseable {
             return lines.stream().map(String::stripTrailing).collect(Collectors.toList());
         }
 
-        private String line(int step, String text) {
-            return step + "  " + "  ".repeat(plan.size() - 1 - step) + text;
+        /** A step, then the ones below it, each a little further to the right. */
+        private void draw(TraceEvent.PlanStep step, int depth, int[] depths, List<String> lines) {
+            depths[step.step()] = depth;
+            lines.add(line(depths, step.step(), step.label()));
+            for (int below : step.below()) draw(plan.get(below), depth + 1, depths, lines);
+        }
+
+        private static String line(int[] depths, int step, String text) {
+            return step + "  " + "  ".repeat(depths[step]) + text;
         }
     }
 }

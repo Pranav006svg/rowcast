@@ -5,11 +5,14 @@ import java.util.Arrays;
 import java.util.List;
 import rowcast.sql.SyntaxNode.AllColumns;
 import rowcast.sql.SyntaxNode.Assignment;
+import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
+import rowcast.sql.SyntaxNode.Named;
 import rowcast.sql.SyntaxNode.NewColumn;
 import rowcast.sql.SyntaxNode.NewRow;
 import rowcast.sql.SyntaxNode.SortKey;
+import rowcast.sql.SyntaxNode.TableUse;
 import rowcast.sql.SyntaxNode.Where;
 
 /**
@@ -34,7 +37,10 @@ public record Outline(String label, Span span, List<Outline> children) {
             case Statement.Delete delete -> "DELETE";
             case Statement.Select select -> "SELECT";
             case Name name -> "name " + SqlWriter.name(name.text());
-            case AllColumns all -> "*";
+            case AllColumns all -> SqlWriter.star(all);
+            case Named named -> "AS " + SqlWriter.name(named.name().text());
+            case TableUse use -> "table " + SqlWriter.table(use);
+            case Join join -> join.left() ? "LEFT JOIN" : "JOIN";
             case NewColumn column -> SqlWriter.type(column);
             case NewRow row -> "row";
             case Assignment assignment -> "SET";
@@ -42,7 +48,7 @@ public record Outline(String label, Span span, List<Outline> children) {
             case SortKey key -> key.descending() ? "ORDER BY, descending" : "ORDER BY";
             case Limit limit -> "LIMIT " + limit.rows();
             case Expression.Literal literal -> SqlWriter.write(literal);
-            case Expression.Column column -> "column " + SqlWriter.name(column.name());
+            case Expression.Column column -> "column " + SqlWriter.write(column);
             case Expression.Negate negate -> "minus";
             case Expression.Not not -> "NOT";
             case Expression.Binary binary -> binary.operator().symbol;
@@ -74,6 +80,7 @@ public record Outline(String label, Span span, List<Outline> children) {
             case Statement.Select select -> {
                 var all = new ArrayList<SyntaxNode>(select.items());
                 all.add(select.table());
+                all.addAll(select.joins());
                 if (select.where() != null) all.add(select.where());
                 all.addAll(select.order());
                 if (select.limit() != null) all.add(select.limit());
@@ -87,6 +94,9 @@ public record Outline(String label, Span span, List<Outline> children) {
             case Expression expression -> expression.children();
             case Name name -> List.of();
             case AllColumns all -> List.of();
+            case Named named -> List.of(named.value());
+            case TableUse use -> List.of();
+            case Join join -> List.of(join.table(), join.on());
             case Limit limit -> List.of();
         };
     }

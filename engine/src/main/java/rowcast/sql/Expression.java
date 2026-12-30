@@ -9,7 +9,8 @@ public sealed interface Expression extends SyntaxNode.SelectItem {
     /** A value that is written out. -5 is one of these, and -age is not. */
     record Literal(Value value, Span span) implements Expression {}
 
-    record Column(String name, Span span) implements Expression {}
+    /** Table is null if only the column was written. */
+    record Column(Name table, String name, Span span) implements Expression {}
 
     record Negate(Expression operand, Span span) implements Expression {}
 

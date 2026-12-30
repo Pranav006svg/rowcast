@@ -12,10 +12,13 @@ public sealed interface TraceEvent {
     /** A part of the tree is finished. All parts below it were finished before. */
     record SqlNode(String label, int start, int end) implements TraceEvent {}
 
-    // Events of a running query. Its steps are numbered from 0, the one that reads the table.
+    // Events of a running query. Its steps are numbered from 0, and the last one is the top.
 
-    /** The query has this step. It gets its rows from the step below, or from the table if -1. */
-    record PlanStep(int step, int below, String label) implements TraceEvent {}
+    /**
+     * The query has this step. It gets its rows from the steps below: one, or two for a join, first
+     * the left and then the right side. None means that it reads a table.
+     */
+    record PlanStep(int step, List<Integer> below, String label) implements TraceEvent {}
 
     /** Someone asked this step for its next row. */
     record RowAsked(int step) implements TraceEvent {}
@@ -28,6 +31,12 @@ public sealed interface TraceEvent {
 
     /** The step was asked and has no more rows. */
     record RowsEnded(int step) implements TraceEvent {}
+
+    /** The step was told to begin again. A nested loop does this for each row on its left. */
+    record StepRestarted(int step) implements TraceEvent {}
+
+    /** The join found no partner for its left row. It is kept with nulls, or it is dropped. */
+    record JoinAlone(int step, boolean kept) implements TraceEvent {}
 
     record PageRead(int page) implements TraceEvent {}
 

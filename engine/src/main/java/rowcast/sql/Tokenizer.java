@@ -13,10 +13,10 @@ public final class Tokenizer {
     /** Words that cannot be used as names, unless they are written in double quotes. */
     static final Set<String> KEYWORDS =
             Set.of(
-                    "AND", "ASC", "BETWEEN", "BY", "CREATE", "DELETE", "DESC", "FALSE", "FROM",
-                    "IN", "INDEX", "INSERT", "INTO", "IS", "KEY", "LIMIT", "NOT", "NULL", "ON",
-                    "OR", "ORDER", "PRIMARY", "SELECT", "SET", "TABLE", "TRUE", "UPDATE", "VALUES",
-                    "WHERE");
+                    "AND", "AS", "ASC", "BETWEEN", "BY", "CREATE", "DELETE", "DESC", "FALSE",
+                    "FROM", "IN", "INDEX", "INNER", "INSERT", "INTO", "IS", "JOIN", "KEY", "LEFT",
+                    "LIMIT", "NOT", "NULL", "ON", "OR", "ORDER", "OUTER", "PRIMARY", "SELECT",
+                    "SET", "TABLE", "TRUE", "UPDATE", "VALUES", "WHERE");
 
     /** Reading a number takes longer the more digits it has, much longer for a million. */
     private static final int MAX_DIGITS = 1_000;
@@ -50,6 +50,18 @@ public final class Tokenizer {
         else token = symbol();
         endOfLast = token.span().end();
         return token;
+    }
+
+    /** Whether these signs come next, before anything else. Reads nothing. */
+    boolean followedBy(String signs) {
+        int here = at;
+        boolean found = true;
+        for (int i = 0; found && i < signs.length(); i++) {
+            skipSpaceAndComments();
+            found = at < sql.length() && sql.charAt(at++) == signs.charAt(i);
+        }
+        at = here;
+        return found;
     }
 
     /** A comment starts with two minus signs and a space, as in MySQL. So 5--3 is still 8. */

@@ -5,7 +5,8 @@ package rowcast.sql;
  * wrong in plain English and shows the line with a ^ under the character where it went wrong:
  *
  * <pre>
- * Line 1, column 13: expected an operator, a comma or FROM, but found FORM. Did you mean FROM?
+ * Line 1, column 13: expected an operator, AS, a comma or FROM, but found FORM. Did you mean
+ * FROM?
  * SELECT name FORM students
  *             ^
  * </pre>

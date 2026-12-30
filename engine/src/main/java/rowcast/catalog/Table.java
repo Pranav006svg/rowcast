@@ -40,6 +40,12 @@ public final class Table {
         return Collections.unmodifiableList(indexes);
     }
 
+    /** The first index on this column, or null. */
+    public Index indexOn(int column) {
+        for (Index index : indexes) if (index.column() == column) return index;
+        return null;
+    }
+
     /** The place of the column with this name, or -1. Capitals do not matter. */
     public int column(String name) {
         String wanted = Tokenizer.capitals(name);

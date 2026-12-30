@@ -80,6 +80,40 @@ class ParserTest {
         assertEquals(withoutPlaces(condition(with)), withoutPlaces(condition(without)));
     }
 
+    @Test
+    void joinsAndShortNames() {
+        assertEquals(
+                """
+                SELECT
+                  AS total
+                    +
+                      column s.age
+                      1
+                  m.*
+                  table students AS s
+                  JOIN
+                    table marks AS m
+                    =
+                      column s.id
+                      column m.student
+                  LEFT JOIN
+                    table towns
+                    AND
+                      TRUE
+                      column town
+                  WHERE
+                    column x
+                """,
+                draw(
+                        "SELECT s . age + 1 AS total, m .* FROM students s INNER JOIN marks AS m"
+                                + " ON s.id = m.student LEFT OUTER JOIN towns ON true AND town"
+                                + " WHERE x"));
+        String quoted = "SELECT a FROM t \"right\" JOIN u AS using ON a = b";
+        assertEquals(
+                "SELECT a FROM t AS right JOIN u AS using ON a = b",
+                SqlWriter.write(Parser.parse(quoted)));
+    }
+
     /** They mean the same, but the tree keeps what was written. */
     @Test
     void notBetweenIsOneOperator() {
@@ -95,7 +129,7 @@ class ParserTest {
                 """
                 SELECT
                   column name
-                  name students
+                  table students
                   WHERE
                     OR
                       >
@@ -170,7 +204,7 @@ class ParserTest {
                 """
                 SELECT
                   *
-                  name t
+                  table t
                   ORDER BY
                     column a
                   ORDER BY, descending
@@ -226,12 +260,12 @@ class ParserTest {
 
     @Test
     void namesKeepTheirSpelling() {
-        assertEquals("Column(Alter )", withoutPlaces(condition("Alter")));
-        assertEquals("Column(order )", withoutPlaces(condition("\"order\"")));
-        assertEquals("Column(a\"b )", withoutPlaces(condition("\"a\"\"b\"")));
-        assertEquals("Column(பெயர் )", withoutPlaces(condition("பெயர்")));
+        assertEquals("Column(null Alter )", withoutPlaces(condition("Alter")));
+        assertEquals("Column(null order )", withoutPlaces(condition("\"order\"")));
+        assertEquals("Column(null a\"b )", withoutPlaces(condition("\"a\"\"b\"")));
+        assertEquals("Column(null பெயர் )", withoutPlaces(condition("பெயர்")));
         // Java's toUpperCase would turn the first letter, a long s, into a normal S.
-        assertEquals("Column(ſelect )", withoutPlaces(condition("ſelect")));
+        assertEquals("Column(null ſelect )", withoutPlaces(condition("ſelect")));
     }
 
     // There and back
@@ -352,7 +386,7 @@ class ParserTest {
                                 }));
         Parser.parse("SELECT a FROM t WHERE a OR b AND c", trace);
         assertEquals(
-                "SELECT a FROM [column a 7] t WHERE [name t 14] a OR [column a 22] b AND"
+                "SELECT a FROM [column a 7] t WHERE [table t 14] a OR [column a 22] b AND"
                         + " [column b 27] c  [column c 33] [AND 27] [OR 22] [WHERE 16] [SELECT 0]",
                 String.join(" ", events));
     }
@@ -376,14 +410,14 @@ class ParserTest {
         fails(
                 "SELECT name FORM students",
                 """
-                Line 1, column 13: expected an operator, a comma or FROM, but found FORM. Did you mean FROM?
+                Line 1, column 13: expected an operator, AS, a comma or FROM, but found FORM. Did you mean FROM?
                 SELECT name FORM students
                             ^
                 """);
         fails(
                 "SELECT *\nFROM students\nWEHRE age > 18",
                 """
-                Line 3, column 1: expected WHERE, ORDER BY, LIMIT or the end of the statement, but found WEHRE. Did you mean WHERE?
+                Line 3, column 1: WEHRE would be a short name for the table. Did you mean WHERE?
                 WEHRE age > 18
                 ^
                 """);
@@ -416,6 +450,11 @@ class ParserTest {
                         "SELECT a FROM t ORDER YB a|BY",
                         "SELECT a FROM t ORDER BY a DECS|DESC",
                         "SELECT a FROM t LIMT 5|LIMIT",
+                        "SELECT a FROM t JION u ON a = b|JOIN",
+                        "SELECT a FROM t s JION u ON a = b|JOIN",
+                        "SELECT a FROM t LEFT JION u ON a = b|JOIN",
+                        "SELECT a FROM t JOIN u NO a = b|ON",
+                        "SELECT a FROM t JOIN u WERE a = b|WHERE",
                         "UPDAET t SET a = 1|UPDATE",
                         "UPDATE t STE a = 1|SET",
                         "DELET FROM t|DELETE",
@@ -430,8 +469,9 @@ class ParserTest {
                 List.of(
                         "SELECT a b FROM t",
                         "HELLO",
-                        "SELECT a FROM t x",
-                        "SELECT a AS b FROM t",
+                        "SELECT a FROM t x y",
+                        "SELECT a FROM t \"WERE\" a = 1",
+                        "SELECT a AS b c FROM t",
                         "SELECT \"FORM\" t")) {
             var error = assertThrows(SqlException.class, () -> Parser.parse(sql));
             assertFalse(error.problem().contains("Did you mean"), error::problem);
@@ -534,8 +574,17 @@ class ParserTest {
                 "~~                            | CREATE, INSERT, UPDATE, DELETE or SELECT",
                 "SELECT                        | *, a column or a value",
                 "SELECT a,                     | *, a column or a value",
-                "SELECT a                      | an operator, a comma or FROM",
+                "SELECT a                      | an operator, AS, a comma or FROM",
                 "SELECT a FROM                 | the name of a table",
+                "SELECT a AS                   | a name for the column",
+                "SELECT s.                     | the name of a column",
+                "SELECT a FROM t AS            | a short name for the table",
+                "SELECT a FROM t LEFT          | OUTER or JOIN",
+                "SELECT a FROM t INNER         | JOIN",
+                "SELECT a FROM t JOIN          | the name of a table",
+                "SELECT a FROM t JOIN u        | AS or ON",
+                "SELECT a FROM t s JOIN u v    | ON",
+                "SELECT a FROM t JOIN u ON     | a column or a value",
                 "SELECT a FROM t WHERE         | a column or a value",
                 "SELECT a FROM t WHERE a >     | a column or a value",
                 "SELECT a FROM t WHERE a = 1 AND | a column or a value",
@@ -592,9 +641,20 @@ class ParserTest {
                 "SELECT a FROM order                | 14 | put it in double quotes: \"order\".",
                 "SELECT a FROM t WHERE 1 < a < 5    | 28 | a comparison cannot follow another one",
                 "SELECT a FROM t WHERE a = b IS NULL | 28 | a comparison cannot follow another one",
-                "SELECT s.name FROM s               | 8  | write only the column's name",
-                "SELECT a FROM t, u                 | 15 | but found a comma.",
-                "SELECT a. FROM t WHERE 1           | 8  | write only the column's name",
+                "SELECT s.t.a FROM s                | 10 | but found a full stop.",
+                "SELECT s.* + 1 FROM s              | 11 | expected a comma or FROM, but found +",
+                "SELECT a FROM t WHERE t.*          | 24 | expected the name of a column, but found *",
+                "SELECT a FROM t ORDER BY t.order   | 27 | put it in double quotes: \"order\".",
+                "SELECT a AS 'Total' FROM t         | 12 | A name needs no quotes, or double ones.",
+                "SELECT a FROM t RIGHT JOIN u ON a = b | 16 | Swap the two tables",
+                "SELECT a FROM t x right JOIN u ON a = b | 18 | Swap the two tables",
+                "SELECT a FROM t FULL OUTER JOIN u ON a = b | 16 | no FULL JOIN",
+                "SELECT a FROM t CROSS JOIN u       | 16 | Write JOIN and ON TRUE",
+                "SELECT a FROM t NATURAL JOIN u     | 16 | no NATURAL JOIN",
+                "SELECT a FROM t JOIN u USING (id)  | 23 | Write ON a.id = b.id",
+                "SELECT a FROM t JOIN u WHERE a = b | 23 | expected AS or ON",
+                "SELECT a FROM t, u                 | 15 | To read several tables, write FROM a JOIN b ON a.id = b.id.",
+                "SELECT a. FROM t WHERE 1           | 10 | but found the keyword FROM.",
                 "SELECT a FROM t;;                  | 16 | but found a semicolon.",
                 "SELECT count(*) FROM t             | 12 | Rowcast has no functions yet",
                 "SELECT a FROM t LIMIT -1           | 22 | expected a whole number, but found -.",
@@ -859,6 +919,6 @@ class ParserTest {
         String number = "SELECT * FROM t WHERE a = " + "9".repeat(100_000);
         assertFalse(survives(number));
         assertFalse(survives(number + ".5"));
-        assertFalse(survives("SELECT * FROM t " + "x".repeat(5_000_000)));
+        assertFalse(survives("SELECT * FROM t x " + "x".repeat(5_000_000)));
     }
 }

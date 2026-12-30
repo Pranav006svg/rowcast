@@ -21,12 +21,15 @@ import rowcast.sql.Expression.Operator;
 import rowcast.sql.SyntaxNode.AllColumns;
 import rowcast.sql.SyntaxNode.Assignment;
 import rowcast.sql.SyntaxNode.ColumnType;
+import rowcast.sql.SyntaxNode.Join;
 import rowcast.sql.SyntaxNode.Limit;
 import rowcast.sql.SyntaxNode.Name;
+import rowcast.sql.SyntaxNode.Named;
 import rowcast.sql.SyntaxNode.NewColumn;
 import rowcast.sql.SyntaxNode.NewRow;
 import rowcast.sql.SyntaxNode.SelectItem;
 import rowcast.sql.SyntaxNode.SortKey;
+import rowcast.sql.SyntaxNode.TableUse;
 import rowcast.sql.SyntaxNode.Where;
 import rowcast.sql.Token.Kind;
 import rowcast.trace.Trace;
@@ -71,6 +74,9 @@ public final class Parser {
     private static final String TYPE = "a type (INTEGER, DECIMAL, TEXT, BOOLEAN or DATE)";
     private static final String END = "the end of the statement";
 
+    private static final List<String> AFTER_TABLE =
+            List.of("INNER", "LEFT", "JOIN", "ON", "WHERE", "ORDER", "LIMIT");
+
     private static final List<Operator> COMPARISONS =
             List.of(
                     Operator.EQUAL,
@@ -88,6 +94,9 @@ public final class Parser {
     private Token token;
 
     private Token previous;
+
+    /** The last short name of a table that was written without AS. It may be a misspelled word. */
+    private Token shortName;
 
     /** What would have been right instead of the next token, and how to say it to a person. */
     private final Map<String, String> expected = new LinkedHashMap<>();
@@ -250,12 +259,14 @@ public final class Parser {
 
     private Statement select(int start) {
         var items = new ArrayList<SelectItem>();
-        do {
-            boolean star = accept("*");
-            items.add(star ? node(new AllColumns(previous.span())) : expression());
-        } while (accept(",", COMMA));
+        do items.add(item());
+        while (accept(",", COMMA));
         require("FROM");
-        Name table = name("the name of a table");
+        TableUse table = tableUse();
+        List<Join> joins = joins();
+        if (token.is(",")) {
+            throw unexpected("To read several tables, write FROM a JOIN b ON a.id = b.id.");
+        }
 
         Where where = where();
         var order = new ArrayList<SortKey>();
@@ -265,7 +276,74 @@ public final class Parser {
             while (accept(",", COMMA));
         }
         Limit limit = accept("LIMIT") ? limit() : null;
-        return node(new Statement.Select(items, table, where, order, limit, spanFrom(start)));
+        return node(
+                new Statement.Select(items, table, joins, where, order, limit, spanFrom(start)));
+    }
+
+    /** A name for a column needs AS. Without it, a forgotten comma would look like a name. */
+    private SelectItem item() {
+        int start = token.span().start();
+        if (accept("*")) return node(new AllColumns(null, previous.span()));
+        if (token.kind() == Kind.NAME && tokenizer.followedBy(".*")) {
+            Name table = silentName("the name of a table");
+            require(".");
+            require("*");
+            return node(new AllColumns(table, spanFrom(start)));
+        }
+        Expression value = expression();
+        if (!accept("AS")) return value;
+        Name name = silentName("a name for the column");
+        return node(new Named(value, name, spanFrom(start)));
+    }
+
+    /** students, students AS s, or students s. */
+    private TableUse tableUse() {
+        int start = token.span().start();
+        Name table = silentName("the name of a table");
+        Name name = null;
+        if (accept("AS")) {
+            name = silentName("a short name for the table");
+        } else {
+            refuseOtherJoins();
+            if (token.kind() == Kind.NAME) {
+                shortName = token;
+                name = silentName("a short name for the table");
+            }
+        }
+        refuseOtherJoins();
+        return node(new TableUse(table, name, spanFrom(start)));
+    }
+
+    /**
+     * Without this, RIGHT in "a RIGHT JOIN b" would be taken for a short name of a, and the query
+     * would run as a normal join: a wrong answer without an error. MySQL does that with FULL.
+     */
+    private void refuseOtherJoins() {
+        if (token.kind() != Kind.NAME || written(token).startsWith("\"")) return;
+        String advice =
+                switch (Tokenizer.capitals(token.value())) {
+                    case "RIGHT" -> "no RIGHT JOIN. Swap the two tables and write LEFT JOIN";
+                    case "FULL" -> "no FULL JOIN, only JOIN and LEFT JOIN";
+                    case "CROSS" -> "no CROSS JOIN. Write JOIN and ON TRUE";
+                    case "NATURAL" -> "no NATURAL JOIN. Write JOIN and say with ON what is equal";
+                    case "USING" -> "no USING. Write ON a.id = b.id";
+                    default -> null;
+                };
+        if (advice != null) throw error("Rowcast has " + advice);
+    }
+
+    private List<Join> joins() {
+        var joins = new ArrayList<Join>();
+        while (true) {
+            int start = token.span().start();
+            boolean left = accept("LEFT", "JOIN");
+            if (left) accept("OUTER");
+            if (left || accept("INNER", "JOIN")) require("JOIN");
+            else if (!accept("JOIN")) return joins;
+            TableUse table = tableUse();
+            require("ON");
+            joins.add(node(new Join(left, table, expression(), spanFrom(start))));
+        }
     }
 
     private SortKey sortKey() {
@@ -419,10 +497,11 @@ public final class Parser {
         if (token.kind() != Kind.NAME) throw unexpected();
         String name = advance().value();
         if (token.is("(")) throw error("Rowcast has no functions yet, only columns and operators");
-        if (token.is(".")) {
-            throw error("write only the column's name. A query reads one table, so it is clear");
-        }
-        return node(new Column(name, spanFrom(start)));
+        if (!token.is(".")) return node(new Column(null, name, spanFrom(start)));
+        Name table = new Name(name, previous.span());
+        advance();
+        String column = nameToken("the name of a column").value();
+        return node(new Column(table, column, spanFrom(start)));
     }
 
     private Expression number(String sign, int start) {
@@ -532,14 +611,26 @@ public final class Parser {
     }
 
     private Name name(String description) {
+        return node(silentName(description));
+    }
+
+    /** A name that is part of a larger node, so it has no event of its own. */
+    private Name silentName(String description) {
+        Token name = nameToken(description);
+        return new Name(name.value(), name.span());
+    }
+
+    private Token nameToken(String description) {
         expected.put(description, description);
         if (token.kind() == Kind.KEYWORD) {
             String word = written(token);
             throw unexpected("To use it as a name, put it in double quotes: \"" + word + "\".");
         }
+        if (token.kind() == Kind.TEXT) {
+            throw unexpected("A name needs no quotes, or double ones.");
+        }
         if (token.kind() != Kind.NAME) throw unexpected();
-        advance();
-        return node(new Name(previous.value(), previous.span()));
+        return advance();
     }
 
     private void openBracket() {
@@ -561,6 +652,17 @@ public final class Parser {
     private SqlException unexpected(String... advice) {
         if (token.is(")") && openBrackets.isEmpty()) {
             return error("this ) has no opening bracket");
+        }
+        if (shortName != null && previous == shortName) {
+            // In FROM t WERE a = 1, only the word after WERE shows that something is wrong.
+            String meant = Spelling.closest(shortName, sql, AFTER_TABLE);
+            if (meant != null) {
+                String name = written(shortName);
+                return new SqlException(
+                        sql,
+                        shortName.span(),
+                        name + " would be a short name for the table. Did you mean " + meant + "?");
+            }
         }
         var problem = new StringBuilder();
         if (token.kind() == Kind.END) problem.append("the statement ends too early: ");
@@ -593,7 +695,8 @@ public final class Parser {
 
     /** Words that never stand inside brackets, so the bracket was meant to end before them. */
     private boolean startsNextPart() {
-        return List.of("VALUES", "SET", "FROM", "WHERE", "ORDER", "LIMIT").stream()
+        return List.of("VALUES", "SET", "FROM", "JOIN", "LEFT", "INNER", "WHERE", "ORDER", "LIMIT")
+                .stream()
                 .anyMatch(token::is);
     }
 

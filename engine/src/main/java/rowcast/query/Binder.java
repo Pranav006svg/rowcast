@@ -4,12 +4,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import rowcast.catalog.Column;
-import rowcast.catalog.Table;
 import rowcast.row.Value;
 import rowcast.sql.Expression;
 import rowcast.sql.Expression.Operator;
-import rowcast.sql.Span;
-import rowcast.sql.Spelling;
 import rowcast.sql.SqlException;
 import rowcast.sql.SqlWriter;
 import rowcast.sql.SyntaxNode;
@@ -24,17 +21,26 @@ import rowcast.sql.SyntaxNode.ColumnType;
  */
 final class Binder {
     private final String sql;
-    private final Table table;
+    private final Scope scope;
+    private final String clause;
+    private final Aliases aliases;
 
-    /** Table is null where no row exists yet, in the VALUES of an INSERT. */
-    Binder(String sql, Table table) {
+    /** Clause is the part of the statement, such as WHERE. Aliases are only for error messages. */
+    Binder(String sql, Scope scope, String clause, Aliases aliases) {
         this.sql = sql;
-        this.table = table;
+        this.scope = scope;
+        this.clause = clause;
+        this.aliases = aliases;
     }
 
-    /** For WHERE. The answer for a row must be true, false or unknown. */
+    /** For the VALUES of an INSERT, where no row exists yet. */
+    static Binder forNewRow(String sql) {
+        return new Binder(sql, null, "VALUES", Aliases.NONE);
+    }
+
+    /** For WHERE and ON. The answer for a row must be true, false or unknown. */
     Formula condition(Expression expression) {
-        return truth(expression, "WHERE needs");
+        return truth(expression, clause + " needs");
     }
 
     Formula bind(Expression expression) {
@@ -73,7 +79,7 @@ final class Binder {
     // Names
 
     private Formula field(Expression.Column column) {
-        if (table == null) {
+        if (scope == null) {
             String text = "'" + column.name().replace("'", "''") + "'";
             throw error(
                     column,
@@ -81,29 +87,26 @@ final class Binder {
                             + " text, use single quotes: "
                             + text);
         }
-        int place = table.column(column.name());
-        if (place >= 0) return new Formula.Field(place, table.columns().get(place).type());
-        throw noColumn(sql, column.span(), column.name(), table, true);
+        Expression meant = aliases.value(column);
+        if (meant != null && scope.lacks(column.name())) {
+            throw error(
+                    column,
+                    clause
+                            + " cannot use the name "
+                            + column.name()
+                            + ", because what stands after SELECT is worked out later. Write "
+                            + describe(meant)
+                            + " here too");
+        }
+        int place = scope.place(column);
+        return new Formula.Field(place, scope.column(place).type());
     }
 
-    /**
-     * MySQL reads "Chennai" as a text, and Rowcast reads it as a name, so that mistake gets its own
-     * advice. Where only a name can stand, the advice would be wrong.
-     */
-    static SqlException noColumn(
-            String sql, Span span, String name, Table table, boolean canBeText) {
-        var problem = new StringBuilder("there is no column ").append(name);
-        problem.append(" in ").append(table.name()).append(".");
-        List<String> names = table.columns().stream().map(Column::name).toList();
-        String meant = Spelling.closestName(name, names);
-        boolean quoted = sql.charAt(span.start()) == '"';
-        if (meant != null) problem.append(" Did you mean ").append(meant).append("?");
-        if (canBeText && (quoted || meant == null)) {
-            String text = "'" + name.replace("'", "''") + "'";
-            problem.append(" A text needs single quotes: ").append(text).append(".");
-        }
-        if (meant == null) problem.append(" The columns are ").append(someOf(names)).append(".");
-        return new SqlException(sql, span, problem.toString());
+    /** a, b or c. */
+    static String either(List<String> names) {
+        if (names.size() == 1) return names.getFirst();
+        List<String> first = names.subList(0, names.size() - 1);
+        return String.join(", ", first) + " or " + names.getLast();
     }
 
     /** A list for a message, cut off if it is long. */

@@ -5,14 +5,20 @@ import rowcast.catalog.Table;
 import rowcast.row.RowAddress;
 import rowcast.row.RowCursor;
 import rowcast.row.Value;
-import rowcast.trace.Trace;
 
 /** Reads every row of a table, page by page. Always works, and always reads the whole table. */
 final class TableScan extends Source {
-    private final RowCursor cursor;
+    private final Table table;
+    private RowCursor cursor;
 
-    TableScan(Table table, Trace trace) {
-        super("read all of " + table.name(), trace);
+    TableScan(Table table, Plan plan) {
+        super("read all of " + table.name(), plan);
+        this.table = table;
+        rewind();
+    }
+
+    @Override
+    void rewind() {
         cursor = table.rows().scan();
     }
 

@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import rowcast.row.Value;
-import rowcast.trace.Trace;
 
 /**
  * Gives the rows in order. It is the only step that has to take all rows from below before it can
@@ -22,14 +21,14 @@ final class Sort extends Step {
     private List<Sorted> rows;
     private int at;
 
-    Sort(Step below, List<Key> keys, Trace trace) {
+    Sort(Step below, List<Key> keys, Plan plan) {
         super(
-                below,
                 "sort by "
                         + keys.stream()
                                 .map(key -> key.text() + (key.descending() ? " DESC" : ""))
                                 .collect(Collectors.joining(", ")),
-                trace);
+                plan,
+                below);
         this.below = below;
         this.keys = keys;
     }
