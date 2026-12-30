@@ -259,8 +259,8 @@ class SqliteTest {
                 "SELECT 9223372036854775807 + 1 FROM t | error               | 9.2233720368547758e+18",
                 "SELECT 9223372036854775808 FROM t  | error                  | 9.2233720368547758e+18",
                 "SELECT -(-9223372036854775807 - 1) FROM t | error           | 9.2233720368547758e+18",
-                "SELECT 5--3 FROM t                 | 8                      | 5", // SQLite sees a
-                // comment.
+                // SQLite sees a comment.
+                "SELECT 5--3 FROM t                 | 8                      | 5",
                 // Types
                 "SELECT a = 1 FROM t                | TRUE                   | 1",
                 "SELECT a = '1' FROM t              | error                  | 1",
@@ -284,6 +284,20 @@ class SqliteTest {
                 "SELECT a FROM t ORDER BY 'a'       | error                  | 1",
                 "SELECT a FROM t LIMIT -1           | error                  | 1",
                 "SELECT a FROM t WHERE a == 1       | error                  | 1",
+                // Joins and groups
+                "SELECT c FROM t GROUP BY a         | error                  | x",
+                "SELECT id, COUNT(*) FROM n         | error                  | 1",
+                "SELECT id FROM n GROUP BY 'id'     | error                  | 1",
+                "SELECT a AS b FROM t WHERE b = 1   | error                  | 1",
+                "SELECT a b FROM t                  | error                  | 1",
+                "SELECT n.id FROM n, t              | error                  | 1",
+                "SELECT n.id FROM n CROSS JOIN t    | error                  | 1",
+                "SELECT id FROM n JOIN t            | error                  | 1",
+                "SELECT n.id FROM t RIGHT JOIN n ON a = n.id | error         | 1",
+                "SELECT SUM(c) FROM t               | error                  | 0.0",
+                "SELECT AVG(id) FROM n              | 2                      | 2.0",
+                "SELECT MAX(a, 2) FROM t            | error                  | 2",
+                "SELECT COUNT(DISTINCT a) FROM t    | error                  | 1",
             })
     void knownDifferences(String sql, String inRowcast, String inSqlite) throws SQLException {
         String[] tables = {
