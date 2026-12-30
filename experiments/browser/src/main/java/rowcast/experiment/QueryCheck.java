@@ -3,6 +3,7 @@ package rowcast.experiment;
 import java.util.ArrayList;
 import java.util.List;
 import rowcast.query.Database;
+import rowcast.query.JoinMethod;
 import rowcast.query.Result;
 import rowcast.sql.SqlException;
 import rowcast.storage.MemoryStorage;
@@ -29,7 +30,15 @@ final class QueryCheck {
                             event instanceof TraceEvent.PlanStep
                                     || event instanceof TraceEvent.RowAsked
                                     || event instanceof TraceEvent.RowGiven
-                                    || event instanceof TraceEvent.ConditionTested;
+                                    || event instanceof TraceEvent.ConditionTested
+                                    || event instanceof TraceEvent.RowsEnded
+                                    || event instanceof TraceEvent.StepRestarted
+                                    || event instanceof TraceEvent.JoinChosen
+                                    || event instanceof TraceEvent.HashStored
+                                    || event instanceof TraceEvent.HashSearched
+                                    || event instanceof TraceEvent.IndexSearched
+                                    || event instanceof TraceEvent.JoinAlone
+                                    || event instanceof TraceEvent.RowGrouped;
                     if (step) events.add(event.toString());
                 });
         database = new Database(new MemoryStorage(), 8, trace);
@@ -39,6 +48,8 @@ final class QueryCheck {
         var check = new QueryCheck();
         check.examples();
         check.manyRows();
+        check.joinsAndGroups();
+        check.manyJoins();
         return check.out;
     }
 
@@ -71,6 +82,92 @@ final class QueryCheck {
                         "SELECT * FROM students WHERE id = 2.0" + " AND id = 2".repeat(398))) {
             run(wrong);
         }
+    }
+
+    /** Every event of the same join in all three ways, and of a grouped query. */
+    private void joinsAndGroups() {
+        run("CREATE TABLE pupils (id INT PRIMARY KEY, name TEXT, city TEXT)");
+        run("CREATE TABLE marks (student INT, subject TEXT, mark DECIMAL)");
+        run("CREATE INDEX by_student ON marks (student)");
+        run(
+                "INSERT INTO pupils VALUES (1, 'Asha', 'Chennai'), (2, 'பாலா 🚆', NULL),"
+                        + " (3, 'Chitra', 'Chennai')");
+        run(
+                "INSERT INTO marks VALUES (1, 'Maths', 91.50), (2, 'Maths', 60), (1, 'Physics', 78),"
+                        + " (NULL, 'Physics', 99), (2, 'Physics', 60.0)");
+        String join = " FROM pupils p LEFT JOIN marks m ON p.id = m.student";
+        for (JoinMethod method : JoinMethod.values()) {
+            database.joinWith(method);
+            events.clear();
+            run("SELECT name, mark" + join + " AND m.mark > 70 ORDER BY 1, 2");
+            out.add("query " + method + " events " + events);
+        }
+        events.clear();
+        run(
+                "SELECT city AS town, COUNT(*), COUNT(mark), SUM(mark), AVG(mark), MIN(mark), MAX(name)"
+                        + join
+                        + " GROUP BY town HAVING COUNT(*) > 1 ORDER BY AVG(mark)");
+        out.add("query group events " + events);
+        run("SELECT COUNT(*), SUM(mark), MAX(name)" + join + " WHERE p.id > 9");
+        run("SELECT COUNT(*)" + join + " WHERE p.id > 9 GROUP BY city");
+        for (String wrong :
+                List.of(
+                        "SELECT city, name FROM pupils GROUP BY city",
+                        "SELECT id FROM pupils a JOIN pupils b ON a.id = b.id",
+                        "SELECT * FROM pupils RIGHT JOIN marks ON id = student",
+                        "SELECT name FROM pupils WHERE COUNT(*) > 1",
+                        "SELECT SUM(id + 9223372036854775800) FROM pupils",
+                        "SELECT MEDIAN(mark) FROM marks")) {
+            run(wrong);
+        }
+    }
+
+    /** Random joins of two and three tables, joined in every way, with and without groups. */
+    private void manyJoins() {
+        for (String table : List.of("a", "b", "c")) {
+            run("CREATE TABLE " + table + " (id INT PRIMARY KEY, k INT, d DECIMAL)");
+            run("CREATE INDEX " + table + "_k ON " + table + " (k)");
+            var insert = new StringBuilder("INSERT INTO " + table + " VALUES ");
+            for (int i = 0; i < 40; i++) {
+                String k = next(6) == 0 ? "NULL" : "" + next(15);
+                String d = next(6) == 0 ? "NULL" : next(15) + (next(2) == 0 ? ".0" : ".50");
+                insert.append(i == 0 ? "(" : ", (").append(i + ", " + k + ", " + d + ")");
+            }
+            run(insert.toString());
+        }
+        int hash = 17;
+        int found = 0;
+        int different = 0;
+        for (int i = 0; i < 200; i++) {
+            events.clear();
+            String sql = next(2) == 0 ? "SELECT a.id, b.id" : "SELECT b.k, COUNT(*), AVG(a.d)";
+            boolean grouped = sql.contains("COUNT");
+            sql += " FROM a" + join("a", "b");
+            if (next(2) == 0) sql += join("b", "c");
+            sql += grouped ? " GROUP BY b.k ORDER BY 1" : " ORDER BY a.id, b.id";
+            database.joinWith(null);
+            String answer = text(database.run(sql));
+            for (JoinMethod method : JoinMethod.values()) {
+                database.joinWith(method);
+                if (!answer.equals(text(database.run(sql)))) different++;
+            }
+            if (answer.contains("[[")) found++;
+            hash = 31 * hash + answer.hashCode();
+        }
+        out.add(
+                "query random joins 200, with rows "
+                        + found
+                        + ", different when joined another way "
+                        + different
+                        + ", all answers "
+                        + hash);
+    }
+
+    private String join(String left, String right) {
+        String[] columns = {".k", ".k", ".d", ".id"};
+        String on = left + columns[next(4)] + " = " + right + columns[next(4)];
+        if (next(3) == 0) on += " AND " + left + ".d" + COMPARISONS[next(4)] + right + ".k";
+        return (next(2) == 0 ? " JOIN " : " LEFT JOIN ") + right + " ON " + on;
     }
 
     private void run(String sql) {

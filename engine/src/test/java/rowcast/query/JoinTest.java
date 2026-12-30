@@ -114,7 +114,7 @@ class JoinTest {
 
     @Test
     void nullNeverMatchesNull() {
-        // Dev has no town, and with NULL = NULL he would live with himself.
+        // Dev has no town, and with NULL = NULL that would fit itself.
         String same = " FROM students a JOIN students b ON a.town = b.town ORDER BY 1, 2";
         assertEquals("1, 1 | 1, 3 | 2, 2 | 3, 1 | 3, 3", rows("SELECT a.id, b.id" + same));
         assertEquals(
