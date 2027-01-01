@@ -103,11 +103,14 @@ class SqliteTest {
         }
     }
 
+    private final List<TraceEvent.PlanStep> steps = new ArrayList<>(); // Of the last statement.
+
     private Database open(Path file, boolean useIndexes) {
         var trace =
                 Trace.to(event -> {
-                    if (event instanceof TraceEvent.PlanStep(int step, var below, var label)
-                            && label.contains(" through ")) throughIndex++;
+                    if (event instanceof TraceEvent.PlanStep step) steps.add(step);
+                    if (event instanceof TraceEvent.PlanStep step
+                            && step.kind() == TraceEvent.PlanStep.Kind.INDEX) throughIndex++;
                 });
         var database = new Database(new FileStorage(file), 6, trace);
         database.useIndexes(useIndexes);
@@ -125,7 +128,9 @@ class SqliteTest {
             throws SQLException {
         List<List<Object>> expected = rows(sqlite, select.sql());
         for (Database database : both) {
+            steps.clear();
             List<List<Object>> found = rows(database, select.sql());
+            for (var step : steps) StepPartsTest.check(select.sql(), step);
             int sorted = select.sortedBy();
             assertEquals(firsts(expected, sorted), firsts(found, sorted), select::sql);
             if (select.exact()) assertEquals(expected, found, select::sql);
@@ -176,7 +181,9 @@ class SqliteTest {
         for (Database database : both) {
             long found = -1;
             try {
+                steps.clear();
                 found = ((Result.Changed) database.run(sql)).rows();
+                for (var step : steps) StepPartsTest.check(sql, step);
             } catch (SqlException e) {
                 boolean rule = e.problem().contains("two rows") || e.problem().contains("needs a");
                 assertTrue(rule, () -> e.getMessage());

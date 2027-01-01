@@ -16,8 +16,8 @@ abstract class Step {
     private final Trace trace;
     private boolean ended;
 
-    Step(String label, Plan plan, Step... below) {
-        this.number = plan.add(label, below);
+    Step(About about, Plan plan, Step... below) {
+        this.number = plan.add(about, below);
         this.trace = plan.trace();
     }
 

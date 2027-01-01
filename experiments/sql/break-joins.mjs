@@ -46,7 +46,7 @@ const mistakes = [
   ["names: ON sees tables that are joined later", planner, "scope.upTo(i + 2)", "scope.upTo(scope.uses().size())"],
   ["names: the old name of a renamed table still works", scope,
     "String name = use.shortName() == null ? table.name() : use.shortName().text();", "String name = table.name();"],
-  ["where: forgotten after a join", planner, "if (!conditions.isEmpty()) top = new Filter(top, \"rows\", conditions, plan);", ""],
+  ["where: forgotten after a join", planner, "if (!conditions.isEmpty()) top = new Filter(top, Kind.FILTER, conditions, plan);", ""],
   ["group: each NULL is a group of its own", group,
     "Members group = groups.get(same);", "Members group = same.contains(Value.NULL) ? null : groups.get(same);\n        if (group == null && same.contains(Value.NULL)) same = List.of(new Value.Int(groups.size()), new Value.Text(\"?\"));"],
   ["group: rows with a NULL key are left out", group,
@@ -65,7 +65,7 @@ const mistakes = [
     "if (grouping != null) throw notGrouped(column, column.name());", ""],
   ["group: * may show columns that are not grouped", planner,
     "if (field == null) throw binder.notGrouped(all, column.name());", "if (field == null) field = new Formula.Field(0, column.type());"],
-  ["group: HAVING is forgotten", planner, "if (!having.isEmpty()) top = new Filter(top, \"groups\", having, plan);", ""],
+  ["group: HAVING is forgotten", planner, "if (!having.isEmpty()) top = new Filter(top, Kind.HAVING, having, plan);", ""],
   ["functions: the sum of nothing is 0", tally, "case SUM -> count == 0 ? Value.NULL : sum();", "case SUM -> sum();"],
   ["functions: AVG divides by all rows, also nulls", tally, "if (value instanceof Value.Null) return;", "if (value instanceof Value.Null) {\n            if (aggregate.function() == rowcast.sql.Expression.Function.AVG && count > 0) count++;\n            return;\n        }"],
   ["functions: a sum that is too large starts again from below", tally,
@@ -78,12 +78,17 @@ const mistakes = [
     "return integers.signum() == 0 ? decimals : decimals.add(integers);", "return decimals;"],
   ["functions: allowed in WHERE", binder,
     "case Expression.Call call -> throw error(call, noFunctionHere(call));", "case Expression.Call call -> new Formula.Constant(Value.NULL, null);"],
+  ["parts: a name from AS is marked where it was given", planner, "having = inside(select.having(), having);", ""],
+  ["parts: a group forgets its functions", grouping, "written.add(call.span());", ""],
+  ["parts: the index forgets the condition it answers", index, "List.of(use.span(), condition.span())", "List.of(use.span())"],
+  ["parts: a join adds the wrong table", join, "parts.right.table().name()", "null"],
+  ["parts: not in the order of the SQL", query("About"), ".sorted(Comparator.comparingInt(Span::start))", ""],
   ["memory: 2.00 is not shortened", values, "BigDecimal shortest = number.stripTrailingZeros();", "BigDecimal shortest = number;"],
 ];
 
 await tryMistakes({
   out: "experiments/sql/build/broken-joins",
-  testClasses: ["rowcast.query.JoinTest", "rowcast.query.GroupTest", "rowcast.query.JoinSqliteTest"],
+  testClasses: ["rowcast.query.JoinTest", "rowcast.query.GroupTest", "rowcast.query.StepPartsTest", "rowcast.query.JoinSqliteTest"],
   libraries: process.argv[2],
   mistakes,
 });

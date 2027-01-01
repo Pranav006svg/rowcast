@@ -5,16 +5,22 @@ import rowcast.catalog.Table;
 import rowcast.row.RowAddress;
 import rowcast.row.RowCursor;
 import rowcast.row.Value;
+import rowcast.trace.TraceEvent.PlanStep.Kind;
 
 /** Reads every row of a table, page by page. Always works, and always reads the whole table. */
 final class TableScan extends Source {
     private final Table table;
     private RowCursor cursor;
 
-    TableScan(Table table, Plan plan) {
-        super("read all of " + table.name(), plan);
-        this.table = table;
+    TableScan(Scope.Use use, Plan plan) {
+        super(about(use), plan);
+        this.table = use.table();
         rewind();
+    }
+
+    private static About about(Scope.Use use) {
+        String name = use.table().name();
+        return new About(Kind.SCAN, name, 0, "read all of " + name, List.of(use.span()));
     }
 
     @Override

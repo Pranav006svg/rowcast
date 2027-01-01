@@ -1,6 +1,7 @@
 package rowcast.trace;
 
 import java.util.List;
+import rowcast.sql.Span;
 
 /** One thing the engine did. The website draws these, so they only ever describe real work. */
 public sealed interface TraceEvent {
@@ -17,8 +18,32 @@ public sealed interface TraceEvent {
     /**
      * The query has this step. It gets its rows from the steps below: one, or two for a join, first
      * the left and then the right side. None means that it reads a table.
+     *
+     * <p>Table is the one it reads or, for a join, adds. Tree is the root page of the index it
+     * searches. They are null and 0 for other steps. Parts are the places in the SQL that the step
+     * comes from, in order. There is always at least one.
      */
-    record PlanStep(int step, List<Integer> below, String label) implements TraceEvent {}
+    record PlanStep(
+            int step,
+            List<Integer> below,
+            Kind kind,
+            String table,
+            int tree,
+            String label,
+            List<Span> parts)
+            implements TraceEvent {
+        public enum Kind {
+            SCAN,
+            INDEX,
+            JOIN,
+            FILTER,
+            GROUP,
+            HAVING,
+            SORT,
+            COLUMNS,
+            LIMIT
+        }
+    }
 
     /** Someone asked this step for its next row. */
     record RowAsked(int step) implements TraceEvent {}

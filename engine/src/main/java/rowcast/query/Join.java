@@ -4,7 +4,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import rowcast.row.Value;
+import rowcast.sql.Span;
 import rowcast.trace.TraceEvent;
+import rowcast.trace.TraceEvent.PlanStep.Kind;
 
 /**
  * Puts each row from the left side next to every row of a table on the right that fits. There are
@@ -13,8 +15,8 @@ import rowcast.trace.TraceEvent;
  * found no partner, with nulls.
  */
 abstract class Join extends Step {
-    /** What every way to join needs. Width is the number of columns of the right table. */
-    record Parts(Step left, List<Condition> on, boolean keepsLeft, int width) {}
+    /** What every way to join needs. Span is the place of the whole JOIN in the SQL. */
+    record Parts(Step left, List<Condition> on, boolean keepsLeft, Scope.Use right, Span span) {}
 
     private final Step left;
     private final List<Condition> rest;
@@ -25,12 +27,12 @@ abstract class Join extends Step {
     private boolean matched;
 
     /** Rest is the part of ON that the candidates still have to pass. */
-    Join(String label, Parts parts, List<Condition> rest, Step right, Plan plan) {
-        super(label, plan, parts.left, right);
+    Join(String how, Parts parts, List<Condition> rest, Step right, Plan plan) {
+        super(about(how, parts), plan, parts.left, right);
         this.left = parts.left;
         this.rest = rest;
         this.keepsLeft = parts.keepsLeft;
-        this.nulls = Collections.nCopies(parts.width, Value.NULL);
+        this.nulls = Collections.nCopies(parts.right.table().columns().size(), Value.NULL);
     }
 
     /** Begins to look for rows that may fit this one. */
@@ -39,12 +41,14 @@ abstract class Join extends Step {
     /** The next row of the right table that may fit, or null if there is none. */
     abstract List<Value> candidate();
 
-    static String label(String how, Parts parts) {
-        return (parts.keepsLeft ? "left join" : "join")
-                + " with "
-                + how
-                + " on "
-                + Condition.write(parts.on);
+    private static About about(String how, Parts parts) {
+        String label =
+                (parts.keepsLeft ? "left join" : "join")
+                        + " with "
+                        + how
+                        + " on "
+                        + Condition.write(parts.on);
+        return new About(Kind.JOIN, parts.right.table().name(), 0, label, List.of(parts.span));
     }
 
     @Override

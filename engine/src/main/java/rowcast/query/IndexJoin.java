@@ -13,7 +13,7 @@ final class IndexJoin extends Join {
     private final IndexScan right;
 
     IndexJoin(Parts parts, List<Condition> rest, int leftColumn, IndexScan right, Plan plan) {
-        super(label("an index", parts), parts, rest, right, plan);
+        super("an index", parts, rest, right, plan);
         this.leftColumn = leftColumn;
         this.right = right;
     }

@@ -12,7 +12,7 @@ final class NestedLoopJoin extends Join {
     private boolean started;
 
     NestedLoopJoin(Parts parts, Source right, Plan plan) {
-        super(label("a nested loop", parts), parts, parts.on(), right, plan);
+        super("a nested loop", parts, parts.on(), right, plan);
         this.right = right;
     }
 

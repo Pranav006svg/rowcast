@@ -250,7 +250,9 @@ public final class Database implements AutoCloseable {
 
     private Result update(String sql, Statement.Update update) {
         Table table = table(sql, update.table());
-        var planner = new Planner(sql, Scope.of(sql, table), useIndexes, joinMethod, trace);
+        var planner =
+                new Planner(
+                        sql, Scope.of(sql, table, update.table()), useIndexes, joinMethod, trace);
         var places = new Place[table.columns().size()];
         var formulas = new Formula[places.length];
         for (Assignment assignment : update.assignments()) {
@@ -281,7 +283,12 @@ public final class Database implements AutoCloseable {
     private Result delete(String sql, Statement.Delete delete) {
         Table table = table(sql, delete.table());
         Planner.Picked picked =
-                new Planner(sql, Scope.of(sql, table), useIndexes, joinMethod, trace)
+                new Planner(
+                                sql,
+                                Scope.of(sql, table, delete.table()),
+                                useIndexes,
+                                joinMethod,
+                                trace)
                         .pick(delete.where());
         var change = new Change(table);
         long rows = 0;
@@ -319,7 +326,8 @@ public final class Database implements AutoCloseable {
     private static int column(String sql, Table table, Name name) {
         int column = table.column(name.text());
         if (column >= 0) return column;
-        throw Scope.noColumn(sql, name.span(), name.text(), Scope.of(sql, table).uses(), false);
+        throw Scope.noColumn(
+                sql, name.span(), name.text(), Scope.of(sql, table, name).uses(), false);
     }
 
     private static SqlException twice(String sql, Name name) {

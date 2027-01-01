@@ -4,6 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Collectors;
 import rowcast.row.Value;
+import rowcast.sql.Span;
+import rowcast.trace.TraceEvent.PlanStep.Kind;
 
 /**
  * Gives the rows in order. It is the only step that has to take all rows from below before it can
@@ -11,7 +13,7 @@ import rowcast.row.Value;
  */
 final class Sort extends Step {
     /** One part of an ORDER BY. */
-    record Key(Formula by, boolean descending, String text) {}
+    record Key(Formula by, boolean descending, String text, Span span) {}
 
     /** A row with the values it is sorted by, so that they are worked out only once. */
     private record Sorted(List<Value> by, List<Value> row) {}
@@ -22,15 +24,17 @@ final class Sort extends Step {
     private int at;
 
     Sort(Step below, List<Key> keys, Plan plan) {
-        super(
-                "sort by "
-                        + keys.stream()
-                                .map(key -> key.text() + (key.descending() ? " DESC" : ""))
-                                .collect(Collectors.joining(", ")),
-                plan,
-                below);
+        super(about(keys), plan, below);
         this.below = below;
         this.keys = keys;
+    }
+
+    private static About about(List<Key> keys) {
+        String by =
+                keys.stream()
+                        .map(key -> key.text() + (key.descending() ? " DESC" : ""))
+                        .collect(Collectors.joining(", "));
+        return About.step(Kind.SORT, "sort by " + by, keys.stream().map(Key::span).toList());
     }
 
     @Override

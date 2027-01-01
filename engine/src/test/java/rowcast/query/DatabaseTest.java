@@ -227,13 +227,13 @@ class DatabaseTest {
         rows("SELECT Name FROM students WHERE id = 3 AND age > 18 ORDER BY city LIMIT 1");
         assertEquals(
                 List.of(
-                        new TraceEvent.PlanStep(
+                        new Planned(
                                 0, List.of(), "read Students through its primary key where id = 3"),
-                        new TraceEvent.PlanStep(1, List.of(0), "keep rows where age > 18"),
-                        new TraceEvent.PlanStep(2, List.of(1), "sort by city"),
-                        new TraceEvent.PlanStep(3, List.of(2), "work out Name"),
-                        new TraceEvent.PlanStep(4, List.of(3), "stop after 1 row")),
-                events.stream().filter(e -> e instanceof TraceEvent.PlanStep).toList());
+                        new Planned(1, List.of(0), "keep rows where age > 18"),
+                        new Planned(2, List.of(1), "sort by city"),
+                        new Planned(3, List.of(2), "work out Name"),
+                        new Planned(4, List.of(3), "stop after 1 row")),
+                Planned.of(events));
         assertTrue(events.contains(new TraceEvent.ConditionTested(1, "age > 18", "UNKNOWN")));
         assertTrue(events.contains(new TraceEvent.RowsEnded(4)));
     }

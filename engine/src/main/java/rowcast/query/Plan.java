@@ -20,10 +20,18 @@ final class Plan {
         return trace;
     }
 
-    int add(String label, Step... below) {
+    int add(About about, Step... below) {
         if (trace.on()) {
             var numbers = Arrays.stream(below).map(Step::number).toList();
-            trace.emit(new TraceEvent.PlanStep(steps, numbers, label));
+            trace.emit(
+                    new TraceEvent.PlanStep(
+                            steps,
+                            numbers,
+                            about.kind(),
+                            about.table(),
+                            about.tree(),
+                            about.label(),
+                            about.parts()));
         }
         return steps++;
     }

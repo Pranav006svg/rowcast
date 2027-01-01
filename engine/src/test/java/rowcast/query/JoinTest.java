@@ -351,8 +351,8 @@ class JoinTest {
 
     // The steps
 
-    private List<TraceEvent> plan() {
-        return events.stream().filter(event -> event instanceof TraceEvent.PlanStep).toList();
+    private List<Planned> plan() {
+        return Planned.of(events);
     }
 
     @Test
@@ -362,14 +362,14 @@ class JoinTest {
                         + " WHERE s.id < 3");
         assertEquals(
                 List.of(
-                        new TraceEvent.PlanStep(0, List.of(), "read all of students"),
-                        new TraceEvent.PlanStep(1, List.of(), "read all of marks"),
-                        new TraceEvent.PlanStep(
+                        new Planned(0, List.of(), "read all of students"),
+                        new Planned(1, List.of(), "read all of marks"),
+                        new Planned(
                                 2,
                                 List.of(0, 1),
                                 "left join with a nested loop on s.id > m.student AND m.mark > 5"),
-                        new TraceEvent.PlanStep(3, List.of(2), "keep rows where s.id < 3"),
-                        new TraceEvent.PlanStep(4, List.of(3), "work out id")),
+                        new Planned(3, List.of(2), "keep rows where s.id < 3"),
+                        new Planned(4, List.of(3), "work out id")),
                 plan());
         // Read once, then again for each of the other three students.
         assertEquals(3, count(new TraceEvent.StepRestarted(1)));
@@ -414,7 +414,7 @@ class JoinTest {
         assertEquals(1, count(new TraceEvent.JoinAlone(2, true)));
         assertTrue(
                 plan().contains(
-                                new TraceEvent.PlanStep(
+                                new Planned(
                                         1,
                                         List.of(),
                                         "read marks through index by_student where student is the value"

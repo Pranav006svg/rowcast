@@ -22,8 +22,8 @@ final class Scope {
     /** MySQL allows 61. Each join also makes the steps call each other a little deeper. */
     static final int MAX_TABLES = 60;
 
-    /** A table, its name in this query, and where its columns start in a joined row. */
-    record Use(String name, Table table, int first) {}
+    /** A table, its name in this query, where its columns start in a joined row, and its place. */
+    record Use(String name, Table table, int first, Span span) {}
 
     private final String sql;
     private final List<Use> uses;
@@ -35,8 +35,9 @@ final class Scope {
         this.later = later;
     }
 
-    static Scope of(String sql, Table table) {
-        return new Scope(sql, List.of(new Use(table.name(), table, 0)), List.of());
+    static Scope of(String sql, Table table, Name written) {
+        var use = new Use(table.name(), table, 0, written.span());
+        return new Scope(sql, List.of(use), List.of());
     }
 
     static Scope of(String sql, List<TableUse> written, Function<Name, Table> tables) {
@@ -59,7 +60,7 @@ final class Scope {
                                 + SqlWriter.name(table.name())
                                 + " AS other");
             }
-            uses.add(new Use(name, table, first));
+            uses.add(new Use(name, table, first, use.span()));
             first += table.columns().size();
         }
         return new Scope(sql, uses, List.of());

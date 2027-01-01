@@ -3,6 +3,7 @@ package rowcast.query;
 import java.util.ArrayList;
 import java.util.List;
 import rowcast.sql.Expression;
+import rowcast.sql.Span;
 
 /**
  * What a query with groups needs to work out, collected while its expressions are checked. After
@@ -14,16 +15,18 @@ final class Grouping {
     private final List<Formula> keys = new ArrayList<>();
     private final List<String> names = new ArrayList<>();
     private final List<Aggregate> aggregates = new ArrayList<>();
+    private final List<Span> written = new ArrayList<>(); // Of the keys and functions.
     private boolean complete;
 
     Grouping(Binder rows) {
         this.rows = rows;
     }
 
-    void addKey(Formula key, String name) {
+    void addKey(Formula key, String name, Span span) {
         if (complete) throw new IllegalStateException("the functions come after the keys");
         keys.add(key);
         names.add(name);
+        written.add(span);
     }
 
     /**
@@ -45,6 +48,7 @@ final class Grouping {
 
     private Formula function(Expression.Call call) {
         complete = true;
+        written.add(call.span());
         Aggregate aggregate = rows.aggregate(call);
         for (int i = 0; i < aggregates.size(); i++) {
             Aggregate other = aggregates.get(i);
@@ -63,7 +67,9 @@ final class Grouping {
         return false;
     }
 
-    Step over(Step below, Plan plan) {
-        return new Group(below, keys, names, aggregates, plan);
+    /** Having is where it stands in the SQL. With nothing else, it is the reason for the group. */
+    Step over(Step below, Span having, Plan plan) {
+        List<Span> parts = written.isEmpty() ? List.of(having) : written;
+        return new Group(below, keys, names, aggregates, parts, plan);
     }
 }

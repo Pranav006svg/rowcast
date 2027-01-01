@@ -1,12 +1,15 @@
 package rowcast.query;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
 import rowcast.row.Value;
+import rowcast.sql.Span;
 import rowcast.trace.TraceEvent;
+import rowcast.trace.TraceEvent.PlanStep.Kind;
 
 /**
  * Puts rows with the same keys into one group and gives one row for each group: first its keys,
@@ -31,8 +34,9 @@ final class Group extends Step {
             List<Formula> keys,
             List<String> names,
             List<Aggregate> aggregates,
+            Collection<Span> written,
             Plan plan) {
-        super(label(names, aggregates), plan, below);
+        super(About.step(Kind.GROUP, label(names, aggregates), written), plan, below);
         this.below = below;
         this.keys = keys;
         this.aggregates = aggregates;

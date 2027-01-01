@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
@@ -47,10 +48,13 @@ class JoinSqliteTest {
         for (int count : joins.values()) assertTrue(count > queries / 2, joins::toString);
     }
 
+    private final List<TraceEvent.PlanStep> steps = new ArrayList<>(); // Of the last query.
+
     private void oneDatabase(Random random) throws SQLException {
         var make = new RandomJoins(random);
         var trace =
                 Trace.to(event -> {
+                    if (event instanceof TraceEvent.PlanStep step) steps.add(step);
                     if (event instanceof TraceEvent.JoinChosen(int step, var method, var why)) {
                         joins.merge(method, 1, Integer::sum);
                     }
@@ -105,7 +109,9 @@ class JoinSqliteTest {
             database.joinWith(method);
             List<List<Object>> rows;
             try {
+                steps.clear();
                 rows = rounded(SqliteTest.rows(database, sql));
+                for (var step : steps) StepPartsTest.check(sql, step);
             } catch (SqlException e) {
                 throw new AssertionError(method + ": " + e.getMessage(), e);
             }

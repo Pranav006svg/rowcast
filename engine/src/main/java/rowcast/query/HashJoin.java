@@ -30,7 +30,7 @@ final class HashJoin extends Join {
             int[] rightColumns,
             Source right,
             Plan plan) {
-        super(label("a hash table", parts), parts, rest, right, plan);
+        super("a hash table", parts, rest, right, plan);
         this.right = right;
         this.leftColumns = leftColumns;
         this.rightColumns = rightColumns;

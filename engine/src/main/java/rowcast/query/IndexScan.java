@@ -14,6 +14,7 @@ import rowcast.row.Value;
 import rowcast.sql.SqlWriter;
 import rowcast.sql.SyntaxNode.ColumnType;
 import rowcast.trace.TraceEvent;
+import rowcast.trace.TraceEvent.PlanStep.Kind;
 
 /**
  * Finds the rows with one value in one column through an index, and reads only those. The index
@@ -25,22 +26,32 @@ final class IndexScan extends Source {
     private final ColumnType type;
     private Cursor cursor; // Null if no row can have the value.
 
-    /** Finds the rows with this value. */
-    IndexScan(Table table, Index index, Value value, Plan plan) {
-        this(table, index, " = " + SqlWriter.write(value), plan);
+    /** Finds the rows with this value. Condition is the one that asks for it. */
+    IndexScan(Scope.Use use, Index index, Value value, Condition condition, Plan plan) {
+        this(use, index, " = " + SqlWriter.write(value), condition, plan);
         cursor = cursorFor(value);
     }
 
     /** For a join, which calls {@link #search} for each row on its left. */
-    IndexScan(Table table, Index index, Plan plan) {
-        this(table, index, " is the value from the left", plan);
+    IndexScan(Scope.Use use, Index index, Condition condition, Plan plan) {
+        this(use, index, " is the value from the left", condition, plan);
     }
 
-    private IndexScan(Table table, Index index, String wanted, Plan plan) {
-        super(label(table, index) + wanted, plan);
+    private IndexScan(Scope.Use use, Index index, String wanted, Condition condition, Plan plan) {
+        super(about(use, index, wanted, condition), plan);
+        Table table = use.table();
         this.rows = table.rows();
         this.index = index;
         this.type = table.columns().get(index.column()).type();
+    }
+
+    private static About about(Scope.Use use, Index index, String wanted, Condition condition) {
+        return new About(
+                Kind.INDEX,
+                use.table().name(),
+                index.tree().root(),
+                label(use.table(), index) + wanted,
+                List.of(use.span(), condition.span()));
     }
 
     private static String label(Table table, Index index) {

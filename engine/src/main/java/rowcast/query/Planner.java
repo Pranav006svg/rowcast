@@ -9,12 +9,14 @@ import rowcast.catalog.Table;
 import rowcast.row.Value;
 import rowcast.sql.Expression;
 import rowcast.sql.Expression.Operator;
+import rowcast.sql.Span;
 import rowcast.sql.SqlException;
 import rowcast.sql.SqlWriter;
 import rowcast.sql.Statement;
 import rowcast.sql.SyntaxNode;
 import rowcast.sql.SyntaxNode.ColumnType;
 import rowcast.trace.Trace;
+import rowcast.trace.TraceEvent.PlanStep.Kind;
 
 /**
  * Checks a query and stacks up its steps, always in this order:
@@ -89,13 +91,14 @@ final class Planner {
         for (int i = 0; i < select.joins().size(); i++) {
             SyntaxNode.Join join = select.joins().get(i);
             var on = new Binder(sql, scope.upTo(i + 2), "ON", aliases);
-            joins.add(scope.uses().get(i + 1), join.left(), conditions(join.on(), on));
+            joins.add(scope.uses().get(i + 1), join.left(), conditions(join.on(), on), join.span());
         }
         List<Condition> conditions = conditions(select.where(), aliases);
         List<Condition> having = List.of();
         if (select.having() != null) {
             Expression condition = aliases.replaceIn(select.having().condition(), scope);
             having = conditions(condition, new Binder(sql, scope, "HAVING", aliases, grouping));
+            having = inside(select.having(), having);
         }
         List<Sort.Key> keys = sortKeys(select.order(), outputs, names, aliases, grouping);
 
@@ -104,14 +107,24 @@ final class Planner {
         if (select.joins().isEmpty()) {
             top = pick(conditions).top();
         } else {
-            top = joins.over(new TableScan(scope.uses().getFirst().table(), plan), plan);
-            if (!conditions.isEmpty()) top = new Filter(top, "rows", conditions, plan);
+            top = joins.over(new TableScan(scope.uses().getFirst(), plan), plan);
+            if (!conditions.isEmpty()) top = new Filter(top, Kind.FILTER, conditions, plan);
         }
-        if (grouping != null) top = grouping.over(top, plan);
-        if (!having.isEmpty()) top = new Filter(top, "groups", having, plan);
+        if (grouping != null) {
+            Span written = select.having() == null ? null : select.having().span();
+            top = grouping.over(top, written, plan);
+        }
+        if (!having.isEmpty()) top = new Filter(top, Kind.HAVING, having, plan);
         if (!keys.isEmpty()) top = new Sort(top, keys, plan);
-        top = new Projection(top, outputs, names, plan);
-        if (select.limit() != null) top = new Limit(top, select.limit().rows(), plan);
+        top =
+                new Projection(
+                        top,
+                        outputs,
+                        names,
+                        select.items().stream().map(SyntaxNode::span).toList(),
+                        plan);
+        if (select.limit() != null)
+            top = new Limit(top, select.limit().rows(), select.limit().span(), plan);
 
         var types = new ArrayList<ColumnType>();
         for (Formula output : outputs) types.add(output.type());
@@ -142,7 +155,7 @@ final class Planner {
             if (!named && formula instanceof Formula.Constant) {
                 throw constant("GROUP BY", key.by(), formula);
             }
-            grouping.addKey(formula, SqlWriter.write(by));
+            grouping.addKey(formula, SqlWriter.write(by), key.span());
         }
         return grouping;
     }
@@ -200,7 +213,12 @@ final class Planner {
                                     + outputs.size());
                 }
                 int place = (int) number - 1;
-                keys.add(new Sort.Key(outputs.get(place), key.descending(), names.get(place)));
+                keys.add(
+                        new Sort.Key(
+                                outputs.get(place),
+                                key.descending(),
+                                names.get(place),
+                                key.span()));
                 continue;
             }
             // A name from AS wins if it stands alone, as in ORDER BY total. Inside of a larger
@@ -212,7 +230,7 @@ final class Planner {
             if (named == null && by instanceof Formula.Constant) {
                 throw constant("ORDER BY", key.by(), by);
             }
-            keys.add(new Sort.Key(by, key.descending(), text));
+            keys.add(new Sort.Key(by, key.descending(), text, key.span()));
         }
         return keys;
     }
@@ -224,10 +242,11 @@ final class Planner {
 
     private Picked pick(List<Condition> conditions) {
         var rest = new ArrayList<>(conditions);
-        Table table = scope.uses().getFirst().table();
-        Source source = useIndexes ? indexScan(table, rest) : null;
-        if (source == null) source = new TableScan(table, plan);
-        Step top = rest.isEmpty() ? source : new Filter(source, "rows", List.copyOf(rest), plan);
+        Scope.Use use = scope.uses().getFirst();
+        Source source = useIndexes ? indexScan(use, rest) : null;
+        if (source == null) source = new TableScan(use, plan);
+        Step top =
+                rest.isEmpty() ? source : new Filter(source, Kind.FILTER, List.copyOf(rest), plan);
         return new Picked(top, source);
     }
 
@@ -249,10 +268,29 @@ final class Planner {
                 waiting.push(right);
                 waiting.push(left);
             } else {
-                conditions.add(new Condition(binder.condition(next), SqlWriter.write(next)));
+                conditions.add(
+                        new Condition(binder.condition(next), SqlWriter.write(next), next.span()));
             }
         }
         return conditions;
+    }
+
+    /**
+     * A name from AS was replaced by what it stands for, which was written after SELECT. Its
+     * condition is in HAVING all the same, so then the whole HAVING condition is its place.
+     */
+    private static List<Condition> inside(SyntaxNode.Having having, List<Condition> conditions) {
+        Span whole = having.condition().span();
+        return conditions.stream()
+                .map(condition -> {
+                    boolean written =
+                            condition.span().start() >= whole.start()
+                                    && condition.span().end() <= whole.end();
+                    return written
+                            ? condition
+                            : new Condition(condition.formula(), condition.text(), whole);
+                })
+                .toList();
     }
 
     /**
@@ -263,7 +301,8 @@ final class Planner {
      * on one of them, the scan would report an error and the index would hide it. Then the index is
      * not used, so that how rows are found never changes the answer.
      */
-    private Source indexScan(Table table, List<Condition> conditions) {
+    private Source indexScan(Scope.Use use, List<Condition> conditions) {
+        Table table = use.table();
         int chosen = -1;
         Index best = null;
         for (int i = 0; i < conditions.size(); i++) {
@@ -277,8 +316,9 @@ final class Planner {
             if (formula.canFail()) break;
         }
         if (best == null) return null;
-        Value value = searched(conditions.remove(chosen).formula()).value();
-        return new IndexScan(table, best, value, plan);
+        Condition condition = conditions.remove(chosen);
+        Value value = searched(condition.formula()).value();
+        return new IndexScan(use, best, value, condition, plan);
     }
 
     private record Searched(int column, Value value) {}

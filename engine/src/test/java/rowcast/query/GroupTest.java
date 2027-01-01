@@ -242,17 +242,16 @@ class GroupTest {
                         + " HAVING COUNT(*) > 1 ORDER BY SUM(age)");
         assertEquals(
                 List.of(
-                        new TraceEvent.PlanStep(0, List.of(), "read all of students"),
-                        new TraceEvent.PlanStep(1, List.of(0), "keep rows where id > 1"),
-                        new TraceEvent.PlanStep(
+                        new Planned(0, List.of(), "read all of students"),
+                        new Planned(1, List.of(0), "keep rows where id > 1"),
+                        new Planned(
                                 2,
                                 List.of(1),
                                 "group by city and work out SUM(age), COUNT(*)"), // Each once.
-                        new TraceEvent.PlanStep(3, List.of(2), "keep groups where COUNT(*) > 1"),
-                        new TraceEvent.PlanStep(4, List.of(3), "sort by SUM(age)"),
-                        new TraceEvent.PlanStep(
-                                5, List.of(4), "work out city, SUM(age) + COUNT(*)")),
-                events.stream().filter(e -> e instanceof TraceEvent.PlanStep).toList());
+                        new Planned(3, List.of(2), "keep groups where COUNT(*) > 1"),
+                        new Planned(4, List.of(3), "sort by SUM(age)"),
+                        new Planned(5, List.of(4), "work out city, SUM(age) + COUNT(*)")),
+                Planned.of(events));
         assertEquals(
                 List.of("'Delhi' true", "'Chennai' true", "NULL true", "NULL false"),
                 events.stream()
@@ -263,8 +262,11 @@ class GroupTest {
         events.clear();
         rows("SELECT COUNT(*) FROM students");
         assertTrue(
-                events.contains(
-                        new TraceEvent.PlanStep(
-                                1, List.of(0), "all rows in one group and work out COUNT(*)")));
+                Planned.of(events)
+                        .contains(
+                                new Planned(
+                                        1,
+                                        List.of(0),
+                                        "all rows in one group and work out COUNT(*)")));
     }
 }

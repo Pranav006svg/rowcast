@@ -5,6 +5,7 @@ import java.util.List;
 import rowcast.catalog.Index;
 import rowcast.catalog.Table;
 import rowcast.sql.Expression.Operator;
+import rowcast.sql.Span;
 import rowcast.trace.TraceEvent;
 
 /**
@@ -16,7 +17,7 @@ import rowcast.trace.TraceEvent;
  * knowing how many there are, the hash join is the safer guess: it reads each table once.
  */
 final class Joins {
-    private record Wanted(Scope.Use right, boolean keepsLeft, List<Condition> on) {}
+    private record Wanted(Scope.Use right, boolean keepsLeft, List<Condition> on, Span span) {}
 
     /** A condition of ON that says left column = right column, both by their place in the row. */
     private record Equal(int condition, int left, int right) {}
@@ -30,8 +31,8 @@ final class Joins {
         this.useIndexes = useIndexes;
     }
 
-    void add(Scope.Use right, boolean keepsLeft, List<Condition> on) {
-        joins.add(new Wanted(right, keepsLeft, on));
+    void add(Scope.Use right, boolean keepsLeft, List<Condition> on, Span span) {
+        joins.add(new Wanted(right, keepsLeft, on, span));
     }
 
     /** Makes the steps on top of the one that reads the first table. */
@@ -43,7 +44,7 @@ final class Joins {
 
     private Step join(Step left, Wanted join, Plan plan) {
         Table table = join.right.table();
-        var parts = new Join.Parts(left, join.on, join.keepsLeft, table.columns().size());
+        var parts = new Join.Parts(left, join.on, join.keepsLeft, join.right, join.span);
         List<Equal> equals = equals(join.on, join.right.first());
         Equal indexed = useIndexes ? indexed(equals, table) : null;
 
@@ -61,18 +62,21 @@ final class Joins {
 
         Step step =
                 switch (method) {
-                    case NESTED_LOOP -> new NestedLoopJoin(parts, new TableScan(table, plan), plan);
+                    case NESTED_LOOP ->
+                            new NestedLoopJoin(parts, new TableScan(join.right, plan), plan);
                     case HASH ->
                             new HashJoin(
                                     parts,
                                     without(join.on, equals),
                                     equals.stream().mapToInt(Equal::left).toArray(),
                                     equals.stream().mapToInt(Equal::right).toArray(),
-                                    new TableScan(table, plan),
+                                    new TableScan(join.right, plan),
                                     plan);
                     case INDEX -> {
                         Index index = table.indexOn(indexed.right);
-                        var source = new IndexScan(table, index, plan);
+                        var source =
+                                new IndexScan(
+                                        join.right, index, join.on.get(indexed.condition), plan);
                         List<Condition> rest = without(join.on, List.of(indexed));
                         yield new IndexJoin(parts, rest, indexed.left, source, plan);
                     }
