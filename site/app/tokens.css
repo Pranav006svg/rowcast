@@ -1,0 +1,82 @@
+/* Every colour, size and movement of the site is decided here, and only here.
+
+   The look is a route map. A table is a line. Where tables join, their lines run side by side,
+   because a joined row carries the columns of each.
+
+   Colour
+   - Six line colours, given out in the order of the SQL. They were chosen so that any two can be
+     told apart with the usual kinds of colour blindness, in light and in dark, and so that each
+     has 3 to 1 against both bands of the map. test/unit/colors.test.ts checks the contrast. A seventh table and
+     all after it are grey.
+   - Colour never stands alone. Each line carries the name of its table, and each page too.
+   - Text is ink or soft ink, never a line colour. Ink marks the place where something happens now.
+
+   Type
+   - Overpass comes from the lettering of road signs. It is used for everything people read.
+   - Overpass Mono is only for SQL, because there the columns matter.
+
+   Movement
+   - Things move only because an event in the recording moved them. Nothing plays by itself.
+   - Changes take 120 ms, and no time at all for people who ask for less movement. */
+
+:root {
+  color-scheme: light dark;
+
+  --page: #ffffff;
+  --band: #f7faf9;
+  --band-next: #eef4f2;
+  --ink: #1a2b33;
+  --ink-inverse: #ffffff;
+  --soft: #4a5d66;
+  --rule: #bccbcc;
+  --edge: #6f858c; /* Borders of things to press: 3 to 1 against the page. */
+  --mark: #dfeae7;
+
+  --line-1: #1f5fbf;
+  --line-2: #c2274b;
+  --line-3: #c47d00;
+  --line-4: #1e9987;
+  --line-5: #772a88;
+  --line-6: #9978cf;
+  --line-more: #6f858c;
+
+  --text: 'Overpass Variable', sans-serif;
+  --code: 'Overpass Mono Variable', monospace;
+  --size-small: 0.9375rem;
+  --size-body: 1rem;
+  --size-question: 1.3125rem;
+  --size-now: 1.25rem;
+  --size-title: 1.75rem;
+
+  --round: 99px;
+  --gap: 1.5rem;
+  --move: 120ms ease-out;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #12303a;
+    --band: #133540;
+    --band-next: #173a45;
+    --ink: #eaf3f2;
+    --ink-inverse: #12303a;
+    --soft: #b4cbce;
+    --rule: #3b626e;
+    --edge: #83a3ab;
+    --mark: #265362;
+
+    --line-1: #0a90f5;
+    --line-2: #fb1d76;
+    --line-3: #b3710a;
+    --line-4: #019080;
+    --line-5: #b77ebb;
+    --line-6: #79b104;
+    --line-more: #83a3ab;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --move: 0ms;
+  }
+}
