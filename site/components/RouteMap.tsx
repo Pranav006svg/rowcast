@@ -77,7 +77,7 @@ function Stop({ run, state, station, selected, onSelect }: { run: Run; state: St
   }
   return (
     <g className="station" role="button" tabIndex={0} aria-pressed={selected} aria-label={`${name} ${count}`} data-now={state.active === step.step || undefined} onClick={() => onSelect(step.step)} onKeyDown={press}>
-      <rect className="area" x={text.x - 6} y={text.y - 2} width={text.width + 12} height={ROWS.name + ROWS.count + 8} rx={6} />
+      <rect className="area frame" x={text.x - 6} y={text.y - 2} width={text.width + 12} height={ROWS.name + ROWS.count + 8} rx={6} />
       <rect className="area" x={station.at.x - width / 2 - 8} y={station.at.y - height / 2 - 8} width={width + 16} height={height + 16} />
       <rect className="dot" x={station.at.x - width / 2} y={station.at.y - height / 2} width={width} height={height} rx={10} />
       <text className="name" x={x} y={y + 15} textAnchor={anchor}>{name}</text>{' '}

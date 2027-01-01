@@ -147,7 +147,7 @@ test('everything can be reached with the keyboard, and the focus can be seen', a
   }
   await station(page, 'Join books').focus()
   await page.keyboard.press('Shift+Tab')
-  const ring = await page.evaluate(() => getComputedStyle(document.querySelector('.station:focus-visible .area') as Element).strokeWidth)
+  const ring = await page.evaluate(() => getComputedStyle(document.querySelector('.station:focus-visible .frame') as Element).strokeWidth)
   expect(ring).toBe('2.5px')
 })
 
@@ -235,6 +235,21 @@ test('on a phone the map comes soon, the SQL opens, and the player stays in reac
   await station(page, 'Join books').click()
   await expect(page.locator('.chosen code')).toHaveText('JOIN books b ON b.code = l.book')
   await expect(page.locator('.chosen')).toBeInViewport({ ratio: 1 })
+  const panel = await page.locator('.chosen').boundingBox()
+  const player = await page.locator('.player').boundingBox()
+  expect(Math.abs((panel?.y ?? 0) + (panel?.height ?? 0) - (player?.y ?? 0))).toBeLessThan(2)
+})
+
+test('on a laptop the map and the memory are on the screen together, also with a step chosen', async ({ page }) => {
+  await open(page)
+  const inSight = async () => {
+    const pool = await page.locator('.pool').boundingBox()
+    const player = await page.locator('.player').boundingBox()
+    expect((pool?.y ?? 0) + 110).toBeLessThan(player?.y ?? 0)
+  }
+  await inSight()
+  await station(page, 'Join members').click()
+  await inSight()
 })
 
 test('a recording that does not load says what to do', async ({ page }) => {

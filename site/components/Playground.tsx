@@ -251,7 +251,7 @@ function Outcome({ run, state, atEnd }: { run: Run; state: State; atEnd: boolean
       {rows.length > 0 ? (
         <table>
           <thead><tr>{run.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
-          <tbody>{rows.map((row, i) => <tr key={i}>{row.map((value, k) => <td key={k}>{shown(value)}</td>)}</tr>)}</tbody>
+          <tbody>{rows.map((row, i) => <tr key={i}>{row.map((value, k) => <td key={k} className={/\s/.test(value) ? undefined : 'whole'}>{shown(value)}</td>)}</tr>)}</tbody>
         </table>
       ) : !atEnd && <p>{waiting(run, state)}</p>}
     </section>
