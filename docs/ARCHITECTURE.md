@@ -343,4 +343,16 @@ Not planned: views, triggers, stored procedures, foreign-key cascades, users and
 - **Estimates:** predicted against actual rows for each step, histogram beside model.
 - **Results:** tests, speed next to SQLite, and known weaknesses.
 
+### How the player works
+
+The player has three parts. The first two are plain functions with no page around them, so they are tested without a browser.
+
+- **State from events.** The picture at any moment is worked out again from the first event, so going back is as exact as going forward. The page draws nothing that is not in the recording. Each step of the plan says which part of the SQL it comes from, and that is what gets marked.
+- **A map laid out from the plan.** Each table is a line, and joined tables run side by side, because a joined row carries the columns of each. No query has its own drawing. Tests lay out 1 to 8 tables, with and without `GROUP BY`, wide and for a phone, and check that nothing covers anything else. Each step has free space for a forecast, which stays empty until the planner can make one.
+- **The page**, which shows the map, the SQL, the result and the memory for one moment.
+
+One query can send thousands of events, so the player moves in stops. A stop is a row read with everything that happened to it, one move of a row, or a single event; the visitor chooses. No event is skipped: the counts include all of them, and the page says how many events became how many stops. A recording keeps at most 12,000 events. If a run had more, the page says so and shows the result of the whole run.
+
+Given up: working out each moment from the start costs more than keeping copies, and recordings are limited partly for that reason. Plans where the right side of a join is itself a join would need a new layout; the planner does not make them today.
+
 Next.js and TypeScript, hosted free. Keyboard use, reduced motion, small screens and strong contrast are requirements.
