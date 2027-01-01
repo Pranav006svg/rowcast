@@ -28,3 +28,29 @@ jobs:
         run: ./gradlew :experiments:browser:browserCheck
       - name: SQLite groups operators as the parser does
         run: ./gradlew :experiments:sql:precedenceCheck
+      - name: The recordings of the site are what the engine does now
+        run: ./gradlew :experiments:sql:recordRuns && git diff --exit-code site/public/runs
+
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: site
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: site/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: site/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm unit
+      - run: pnpm build
+      - run: pnpm types
+      - run: pnpm exec playwright install --with-deps chromium firefox webkit
+      - name: Keyboard, contrast, phone sizes and every recorded run in three browsers
+        run: pnpm browser
