@@ -52,7 +52,7 @@ public final class RecordRuns {
             List.of(
                     new Run(
                             "science-books-out",
-                            "Science books still out",
+                            "Science books out",
                             "Which science books are still out, who has them, and when were they"
                                     + " due?",
                             JoinMethod.INDEX,
@@ -91,7 +91,7 @@ public final class RecordRuns {
                             """),
                     new Run(
                             "who-borrowed-cosmos",
-                            "Who borrowed Cosmos",
+                            "Cosmos readers",
                             "Who has borrowed Cosmos, and when was it due?",
                             JoinMethod.INDEX,
                             """
@@ -104,7 +104,7 @@ public final class RecordRuns {
                             """),
                     new Run(
                             "never-borrowed",
-                            "Books nobody borrowed",
+                            "Never borrowed",
                             "Which books has nobody borrowed?",
                             JoinMethod.NESTED_LOOP,
                             """
@@ -115,7 +115,7 @@ public final class RecordRuns {
                             """),
                     new Run(
                             "out-in-chennai",
-                            "Still out in Chennai",
+                            "Out in Chennai",
                             "Which books lent in Chennai are still out, who wrote them, and who"
                                     + " has them?",
                             null,
@@ -213,8 +213,18 @@ public final class RecordRuns {
             case TraceEvent.PageTaken taken -> owners.put(taken.page(), taken.owner());
             case TraceEvent.PageFreed freed -> owners.remove(freed.page());
             case TraceEvent.TreeNode node -> nodes.put(node.page(), node);
+            case TraceEvent.TreeInsert added -> nodes.put(added.page(), with(added));
             default -> {}
         }
+    }
+
+    /** The leaf with the new key. The engine tells all of a node only when it writes it anew. */
+    private TraceEvent.TreeNode with(TraceEvent.TreeInsert added) {
+        TraceEvent.TreeNode leaf = nodes.get(added.page());
+        var keys = new ArrayList<>(leaf == null ? List.<String>of() : leaf.keys());
+        keys.add(added.position(), added.key());
+        int next = leaf == null ? 0 : leaf.next();
+        return new TraceEvent.TreeNode(added.tree(), added.page(), 0, keys, List.of(), next);
     }
 
     /** Opens the file again with a small pool, so that the query has to read and give up pages. */
