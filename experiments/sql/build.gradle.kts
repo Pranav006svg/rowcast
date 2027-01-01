@@ -30,6 +30,18 @@ tasks.register<JavaExec>("measureJoins") {
     args(layout.buildDirectory.file("joins.db").get().asFile.path)
 }
 
+val recorded = layout.buildDirectory.file("trace.json")
+
+tasks.register<JavaExec>("recordTrace") {
+    description = "Runs a three-table join and writes all its trace events to a JSON file."
+    group = "verification"
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass = "rowcast.experiment.sql.RecordTrace"
+    args(recorded.get().asFile.path)
+    outputs.file(recorded)
+    outputs.upToDateWhen { false }
+}
+
 val conditions = layout.buildDirectory.file("conditions.txt")
 
 val randomConditions by tasks.registering(JavaExec::class) {
