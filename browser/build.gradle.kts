@@ -19,7 +19,7 @@ dependencies {
 teavm.wasmGC {
     mainClass = "rowcast.browser.Main"
     targetFileName = "engine.wasm"
-    optimization = OptimizationLevel.AGGRESSIVE
+    optimization = OptimizationLevel.BALANCED
 }
 
 tasks.test {
