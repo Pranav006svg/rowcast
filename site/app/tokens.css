@@ -31,6 +31,8 @@
   --rule: #bccbcc;
   --edge: #6f858c; /* Borders of things to press: 3 to 1 against the page. */
   --mark: #dfeae7;
+  --wrong: #ffdcd6; /* Behind words that are wrong. They also get a wavy line. */
+  --wrong-line: #b3261e;
 
   --line-1: #1f5fbf;
   --line-2: #c2274b;
@@ -64,6 +66,8 @@
     --rule: #3b626e;
     --edge: #83a3ab;
     --mark: #265362;
+    --wrong: #6b2b2b;
+    --wrong-line: #ff9d8f;
 
     --line-1: #0a90f5;
     --line-2: #fb1d76;

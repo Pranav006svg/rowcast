@@ -15,36 +15,73 @@ select { padding-inline: 0.8rem 0.5rem; max-width: 100%; }
 label { display: flex; align-items: center; gap: 0.6rem; }
 
 /* Wide: the words on the left, the map on the right, memory below both. */
-.playground { display: grid; grid-template: auto 1fr auto auto / 372px minmax(0, 1fr); grid-template-areas: 'intro route' 'result route' 'memory memory' 'footer footer'; padding-bottom: 5rem; }
-.intro { grid-area: intro; padding: 1.25rem 1.75rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; align-content: start; }
+.playground { display: grid; grid-template: auto auto 1fr auto auto / 372px minmax(0, 1fr); grid-template-areas: 'intro route' 'words route' 'result route' 'memory memory' 'footer footer'; padding-bottom: 5rem; }
+.intro { grid-area: intro; padding: 1.25rem 1.75rem 1.1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; align-content: start; }
+.words { grid-area: words; padding: 0 1.75rem 1.1rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.8rem; align-content: start; }
 .route { grid-area: route; min-width: 0; display: flex; flex-direction: column; }
 .result { grid-area: result; padding: 0 1.75rem 1.5rem; }
 .memory { grid-area: memory; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: var(--gap) 3rem; padding: 1.5rem 1.75rem; border-top: 2px solid var(--rule); }
 footer { grid-area: footer; padding: 0.5rem 1.75rem 2rem; color: var(--soft); font-size: var(--size-small); display: grid; gap: 0.4rem; }
 footer p { max-width: 75ch; }
 
-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-header label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-header label { min-width: 0; }
+header { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 0.15rem 0.8rem; }
 h1 { font-size: var(--size-title); font-weight: 800; letter-spacing: -0.02em; line-height: 1; padding-top: 0.15em; }
+.what { grid-column: 1 / -1; font-weight: 600; }
+.who { grid-column: 1 / -1; font-size: var(--size-small); color: var(--soft); }
+.who a { color: var(--ink); font-weight: 600; margin-left: 0.5rem; padding-block: 0.7rem; text-underline-offset: 3px; }
+.words a { color: var(--ink); font-weight: 600; text-underline-offset: 3px; display: inline-block; padding-block: 0.6rem; }
+.choose { display: flex; gap: 0.5rem; align-items: center; }
+.choose label { flex: 1; min-width: 0; font-size: var(--size-small); }
+.choose select { flex: 1; min-width: 0; }
+.opener { display: none; }
 .question { font-size: var(--size-question); line-height: 1.25; font-weight: 700; text-wrap: pretty; }
-.made-up { color: var(--soft); font-size: var(--size-small); margin-top: -0.7rem; }
+.live { color: var(--soft); font-size: var(--size-small); margin-top: -0.4rem; }
+.recording { border: 2px solid var(--ink); padding: 0.7rem 0.9rem; font-size: var(--size-small); display: grid; gap: 0.6rem; justify-items: start; }
 
 .sql { font: 400 0.875rem / 1.75 var(--code); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sql b { font-weight: 700; }
 .sql .of-table { border-bottom: 3px solid; }
 .sql mark { background: var(--mark); color: inherit; box-shadow: 0 0 0 3px var(--mark); transition: background var(--move); }
-.sql-box > button { display: none; }
+
+/* Two layers with the same letters in the same places. The front one is for typing and cannot be
+   seen, except for its cursor. */
+.editor { display: grid; border: 2px solid var(--edge); border-radius: 10px; background: var(--page); }
+.editor:focus-within { outline: 3px solid var(--ink); outline-offset: 1px; }
+.editor > * { grid-area: 1 / 1; margin: 0; border: 0; padding: 0.5rem 0.7rem; min-width: 0; width: 100%; letter-spacing: 0; tab-size: 4; }
+.editor > textarea { resize: none; overflow: hidden; background: none; color: transparent; caret-color: var(--ink); outline: none; border-radius: 10px; }
+.editor > textarea::selection { background: color-mix(in srgb, var(--line-1) 35%, transparent); color: transparent; }
+.sql .wrong { background: var(--wrong); box-shadow: 0 0 0 3px var(--wrong); text-decoration: underline wavy var(--wrong-line) 2px; text-underline-offset: 4px; }
+@media (forced-colors: active) { .editor > pre { visibility: hidden; } .editor > textarea { color: CanvasText; } }
+
+form { display: grid; gap: 0.7rem; }
+form label { font-size: var(--size-small); }
+form label select { flex: 1; min-width: 0; font-size: var(--size-small); }
+.do { display: flex; gap: 0.5rem; }
+.run { background: var(--ink); color: var(--ink-inverse); border-color: var(--ink); flex: 1; }
+.run:disabled { background: none; }
+.tables { font-size: var(--size-small); }
+.tables summary { cursor: pointer; padding-block: 0.6rem; font-weight: 600; }
+.tables dl { display: grid; gap: 0.4rem; }
+.tables dt { font-weight: 700; }
+.tables small, .tables p { color: var(--soft); }
+.tables small { font-size: 0.8125rem; }
+.tables p { padding-top: 0.6rem; }
+.problem { background: var(--wrong); border-left: 5px solid var(--wrong-line); padding: 0.7rem 0.9rem 0.6rem; overflow-wrap: anywhere; }
+
 
 .now { font-size: var(--size-now); line-height: 1.35; font-weight: 600; min-height: 5.4em; }
 .chosen { background: var(--mark); padding: 0.9rem 1rem; display: grid; gap: 0.4rem; font-size: var(--size-small); grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .chosen > p { grid-column: 1 / -1; }
 .chosen > button { grid-area: 1 / 2; }
-.now:has(+ .chosen) { min-height: 0; }
+.now:has(+ *) { min-height: 0; }
+.empty { background: var(--band); min-height: 60vh; }
+.empty p, .no-route { padding: 2.5rem 2rem; max-width: 60ch; font-size: var(--size-now); line-height: 1.35; font-weight: 600; }
 .chosen code { font-family: var(--code); font-weight: 600; }
 
 .result { display: grid; gap: 0.4rem; align-content: start; min-width: 0; }
 .result p, .memory p { color: var(--soft); font-size: var(--size-small); max-width: 60ch; }
+small { font-size: 0.8125rem; color: var(--soft); }
+.rows { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: var(--size-small); line-height: 1.3; }
 th { text-align: left; font-weight: 400; color: var(--soft); padding: 0.2rem 0.6rem 0.2rem 0; }
 td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; vertical-align: top; font-variant-numeric: tabular-nums; }
@@ -96,6 +133,7 @@ td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; verti
 .file dt { font-size: var(--size-small); padding-top: 0.15rem; }
 .file dd { display: flex; flex-wrap: wrap; gap: 4px; }
 .file dd > span { min-width: 2rem; text-align: center; font-size: 0.8125rem; line-height: 1; padding: 0.4rem 0.25rem 0.25rem; border: 2px solid var(--rule); }
+.file dd > small { align-self: center; }
 .file dd > span[data-in] { background: var(--mark); border-color: var(--line); font-weight: 700; }
 .file dd > span[data-last] { box-shadow: 0 0 0 2px var(--ink); }
 .tree-path li { display: grid; gap: 0.3rem; padding: 0.4rem 0; font-size: var(--size-small); }
@@ -104,6 +142,7 @@ td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; verti
 .tree-path .children > .taken { border-width: 4px; font-weight: 700; }
 
 .player { position: fixed; inset: auto 0 0; z-index: 2; background: var(--page); border-top: 2px solid var(--ink); display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 1.25rem; align-items: center; padding: 0.7rem 1.75rem calc(0.7rem + env(safe-area-inset-bottom)); }
+.forward { position: absolute; inset: auto 0 100%; margin-inline: auto; width: fit-content; max-width: 100%; background: var(--ink); color: var(--ink-inverse); padding: 0.5rem 1.1rem 0.4rem; border-radius: 10px 10px 0 0; font-size: var(--size-small); }
 .buttons { display: flex; gap: 0.5rem; }
 .play { background: var(--ink); color: var(--ink-inverse); border-color: var(--ink); min-width: 5.6rem; }
 .place { font-variant-numeric: tabular-nums; min-width: 9.5rem; text-align: right; }
@@ -121,6 +160,7 @@ td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; verti
   .playground { grid-template: none / minmax(0, 1fr); grid-template-areas: none; }
   .playground > * { grid-area: auto; }
   .now { min-height: 2.7em; }
+  .empty { min-height: 40vh; }
   .pool ol { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 
@@ -128,13 +168,21 @@ td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; verti
 @media (max-width: 700px) {
   html { scroll-padding-bottom: 9rem; }
   .playground { padding-bottom: 8.5rem; }
-  .intro { padding: 0.9rem 1rem 0.6rem; gap: 0.6rem; }
-  .question { font-size: 1.1875rem; }
-  .made-up { margin-top: -0.35rem; }
-  .sql-box > button { display: block; min-height: 44px; font-size: var(--size-small); }
-  .sql-box .sql { display: none; }
-  .sql-box[data-open] .sql { display: block; padding-top: 0.6rem; }
-  .now { font-size: var(--size-body); min-height: 5.4em; }
+  .intro { padding: 0.7rem 1rem 0.4rem; gap: 0.5rem; }
+  .words { padding: 0 1rem 0.5rem; }
+  .who { grid-area: 1 / 2; justify-self: end; }
+  .who .long { display: none; }
+  .who a { margin-left: 0.3rem; }
+  .question { font-size: 1.125rem; }
+  .live { margin-top: -0.3rem; }
+  .choose label span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .opener { display: block; }
+  .sql-box { display: none; }
+  .sql-box[data-open] { display: block; padding-block: 0.2rem 0.5rem; }
+  .editor .sql { font-size: 1rem; line-height: 1.6; } /* Smaller, and an iPhone zooms in when it is touched. */
+  .now { font-size: var(--size-body); min-height: 4.05em; }
+  .empty p, .no-route { padding: 1.5rem 1rem; font-size: var(--size-body); }
+  .forward { width: auto; border-radius: 0; text-align: center; padding-inline: 1rem; }
   .map-box { order: -2; }
   .map { max-width: 440px; min-width: 0; margin-inline: auto; padding-block: 0.5rem; }
   .groups, .result, .memory, footer, .route .pool { padding-inline: 1rem; }
@@ -156,8 +204,8 @@ td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; verti
 @media (max-width: 360px) {
   .pool ol { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   h1 { font-size: 1.5rem; }
-  header { gap: 0.6rem; }
-  header select { font-size: var(--size-small); padding-inline: 0.6rem 0.2rem; }
+  .choose select, .choose button { font-size: var(--size-small); padding-inline: 0.6rem 0.2rem; }
+  .choose button { padding-inline: 0.7rem; }
   .player .buttons { gap: 0.25rem; }
   .player button, .player select { font-size: var(--size-small); }
   .player button { padding-inline: 0.55rem; }

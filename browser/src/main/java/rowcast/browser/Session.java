@@ -211,6 +211,7 @@ final class Session {
             var one = new LinkedHashMap<String, Object>();
             one.put("name", table.name());
             one.put("columns", table.columns().stream().map(Column::name).toList());
+            one.put("types", table.columns().stream().map(Column::type).toList());
             one.put("page", table.rows().firstPage());
             var indexes = new ArrayList<Object>();
             for (Index index : table.indexes()) {

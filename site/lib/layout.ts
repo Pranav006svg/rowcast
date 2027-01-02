@@ -219,12 +219,13 @@ function across({ spine, side, searched, fanSize, gap, long, name }: Parts): Map
   const firstStation = stations[0] as Station
   const second = stations.find((station) => station.step === spine[1]?.step)
   const start = firstStation.at
-  lines.unshift({ step: first.step, name: name(first), plate: { x: start.x + ((second?.at.x ?? start.x) - start.x) * 0.5, y } })
+  // A plan of one step has no line, and its station already says which table it is.
+  if (spine.length > 1) lines.unshift({ step: first.step, name: name(first), plate: { x: start.x + ((second?.at.x ?? start.x) - start.x) * 0.5, y } })
   if (treeAbove || inline === first) bottom = Math.max(bottom, y + (inline === first ? 130 : 0))
 
   const at = (step: PlanStep | undefined) => stations.find((station) => station.step === step?.step)?.at.x ?? 0
-  const edges = joins.length ? [...joins.map((join) => at(join) - 75), at(joins.at(-1)) + 75] : [at(spine[1]) - 75]
-  const names = joins.length ? [...joins.map((_, i) => `${i + 1} table${i ? 's' : ''}`), `${joins.length + 1} tables`, 'Finish'] : ['Read', 'Finish']
+  const edges = joins.length ? [...joins.map((join) => at(join) - 75), at(joins.at(-1)) + 75] : spine.length > 1 ? [at(spine[1]) - 75] : []
+  const names = joins.length ? [...joins.map((_, i) => `${i + 1} table${i ? 's' : ''}`), `${joins.length + 1} tables`, 'Finish'] : spine.length > 1 ? ['Read', 'Finish'] : ['Read']
   const right = Math.max(...stations.map((station) => (station.long === 'x' ? station.sign.x + 46 : station.at.x + 70)))
   const width = Math.max(LEAST_WIDTH, right + PAD)
   const zones = names.map((name, i) => ({ name, from: edges[i - 1] ?? 0, to: edges[i] ?? width }))
@@ -288,7 +289,7 @@ function down({ spine, side, searched, fanSize, gap, long, name }: Parts): MapLa
   })
   const start = stations[0] as Station
   const plateX = Math.max(X, plateWidth(name(first)) / 2 + 2)
-  lines.unshift({ step: first.step, name: name(first), plate: { x: plateX, y: start.at.y + 58 } })
+  if (spine.length > 1) lines.unshift({ step: first.step, name: name(first), plate: { x: plateX, y: start.at.y + 58 } })
   return { width: WIDTH, height: y + LABEL_HEIGHT + PAD, wide: false, gap, stations, tracks, lines, zones: [], fan }
 }
 

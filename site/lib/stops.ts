@@ -26,6 +26,7 @@ export function stopsFor(run: Run, detail: Detail): number[] {
   const ends = new Set<number>([last])
   const start = events.findIndex((event) => event.event === 'RowAsked')
   if (start > 0) ends.add(start - 1) // Reading the SQL and making the plan is one stop.
+  addChanges(run, ends)
 
   const reading = sources(run)
   const top = parents(plan).indexOf(null)
@@ -48,6 +49,21 @@ export function stopsFor(run: Run, detail: Detail): number[] {
   })
   return [...ends].sort((a, b) => a - b)
 }
+
+/** A change finishes looking for rows before it writes. Then each row written is a stop of its own. */
+function addChanges({ events }: Run, ends: Set<number>) {
+  events.forEach((event, i) => {
+    let first = i
+    if (event.event === 'PoolWriteBack' && event.reason === 'FLUSH') {
+      if (events[i - 1]?.event === 'PageWrite') return // All pages of a flush are one stop.
+    } else if (event.event === 'RowInsert' || event.event === 'RowDelete') {
+      // The engine looks for room before it tells that the row is in.
+      while (ROOM.has(events[first - 1]?.event ?? '')) first--
+    } else return
+    if (first > 0) ends.add(first - 1)
+  })
+}
+const ROOM = new Set(['PoolHit', 'PoolMiss', 'PoolEvict', 'PoolNew', 'PageRead', 'PageTaken', 'PoolWriteBack', 'PageWrite'])
 
 /** The stop that this event belongs to. */
 export function stopOf(stops: number[], event: number): number {

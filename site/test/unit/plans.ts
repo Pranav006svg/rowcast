@@ -1,10 +1,10 @@
 // Makes plans as the engine makes them, for any number of tables, and reads the recorded runs.
 import { readFileSync } from 'node:fs'
-import { decode, type Kind, type PlanStep, type Run, type RunFile, type RunSummary } from '../../lib/run.ts'
+import { decode, type Kind, type PlanStep, type Run, type RunFile, type Example } from '../../lib/run.ts'
 
 const folder = new URL('../../public/runs/', import.meta.url)
 const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, folder), 'utf8'))
-export const index = read('index.json') as RunSummary[]
+export const index = read('index.json') as Example[]
 export const runs: (Run & { id: string })[] = index.map(({ id }) => ({ ...decode(read(`${id}.json`) as RunFile), id }))
 export function run(id: string): Run {
   const found = runs.find((each) => each.id === id)

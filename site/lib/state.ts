@@ -3,7 +3,7 @@
 
 import { sources, type Run } from './run.ts'
 
-export interface Frame { page: number | null; how: 'hit' | 'miss' | null }
+export interface Frame { page: number | null; how: 'hit' | 'miss' | 'new' | null }
 
 export interface State {
   asked: number[]
@@ -30,6 +30,10 @@ export interface State {
   /** The last search in a tree: the pages it went through, from the root down. */
   search: { tree: number; pages: number[]; key: string | null } | null
   result: string[][]
+  /** Pages written to the file. */
+  writes: number
+  /** Pages that got an owner during the run, or 0 if they lost theirs. */
+  taken: Map<number, number>
 }
 
 export function stateAt(run: Run, event: number, stopStart = event): State {
@@ -39,12 +43,14 @@ export function stateAt(run: Run, event: number, stopStart = event): State {
     asked: zeros(), given: zeros(), held: zeros(), active: null, row: null, moved: new Set(),
     pool: Array.from({ length: run.frames }, (_, frame) => ({ page: run.pool[frame] ?? null, how: null })),
     newest: null, hits: 0, reads: 0, stopHits: 0, stopReads: 0, lastRead: null, search: null, result: [],
+    writes: 0, taken: new Map(),
   }
   const add = (counts: number[], step: number) => { counts[step] = (counts[step] ?? 0) + 1 }
   const isTop = new Set(run.plan.map((step) => step.step))
   for (const step of run.plan) for (const below of step.below) isTop.delete(below)
   let level = -1
   let reached = -1
+  let changing = false // From here on a search is for writing, not for finding rows.
   const reading = sources(run)
   const keeps = (step: number) => run.plan[step]?.kind === 'SORT' || run.plan[step]?.kind === 'GROUP'
 
@@ -75,7 +81,14 @@ export function stateAt(run: Run, event: number, stopStart = event): State {
         state.search = { tree: run.plan[e.step]?.tree ?? 0, pages: [], key: e.key }
         level = Infinity
         break
+      case 'RowInsert':
+      case 'RowDelete':
+        changing = true
+        state.active = null
+        state.row = null
+        break
       case 'TreeVisit':
+        if (changing) break
         // A search goes down. If it does not, a new one has begun.
         if (!state.search || state.search.tree !== e.tree || e.level >= level) {
           state.search = { tree: e.tree, pages: [], key: state.search?.tree === e.tree && !state.search.pages.length ? state.search.key : null }
@@ -94,6 +107,13 @@ export function stateAt(run: Run, event: number, stopStart = event): State {
         state.pool[e.frame] = { page: e.page, how: 'miss' }
         state.newest = e.frame
         break
+      case 'PoolNew':
+        state.pool[e.frame] = { page: e.page, how: 'new' }
+        state.newest = e.frame
+        break
+      case 'PageWrite': state.writes++; break
+      case 'PageTaken': state.taken.set(e.page, e.owner); break
+      case 'PageFreed': state.taken.set(e.page, 0); break
       case 'PageRead':
         state.reads++
         if (now) state.stopReads++

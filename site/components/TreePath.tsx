@@ -7,7 +7,7 @@ import { tableColor } from './color.ts'
 /** The last search in an index, for plans that search several. One index is drawn on the map. */
 export function TreePath({ run, state }: { run: Run; state: State }) {
   const search = state.search
-  const table = search ? pageOwner(run, search.tree).table : null
+  const table = search ? pageOwner(run, search.tree, state.taken).table : null
   const column = run.tables.flatMap((each) => each.indexes).find((index) => index.root === search?.tree)?.column
   const color = tableColor(run.plan, table) ?? 'var(--edge)'
   return (

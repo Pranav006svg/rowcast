@@ -1,4 +1,5 @@
-// A recorded run of the engine: what was there before, and every event that followed. The names are
+// One run of the engine: what was there before, and every event that followed. It comes from the
+// engine in the visitor's browser or, where that cannot run, from a file. Both look the same. The names are
 // those of TraceEvent.java. The site shows nothing that is not in here.
 
 export interface Span { start: number; end: number }
@@ -38,10 +39,25 @@ export type TraceEvent =
   | { event: 'PoolMiss'; page: number; frame: number }
   | { event: 'PoolEvict'; page: number; frame: number }
   | { event: 'TreeVisit'; tree: number; page: number; level: number }
+  | { event: 'PageWrite'; page: number }
+  | { event: 'PoolNew'; page: number; frame: number }
+  | { event: 'PoolWriteBack'; page: number; frame: number; reason: string }
+  | { event: 'PageTaken'; page: number; owner: number; reused: boolean }
+  | { event: 'PageFreed'; page: number }
+  | { event: 'RowInsert'; page: number; slot: number; bytes: number }
+  | { event: 'RowDelete'; page: number; slot: number }
+  | { event: 'TreeInsert'; tree: number; page: number; position: number; key: string }
+  | { event: 'TreeDelete'; tree: number; page: number; position: number; key: string }
+  | { event: 'TreeSplit'; tree: number; page: number; left: number; right: number; separator: string }
+  | { event: 'TreeBorrow'; tree: number; from: number; to: number; keys: number }
+  | { event: 'TreeMerge'; tree: number; kept: number; freed: number }
+  | { event: 'TreeShrink'; tree: number; freed: number; level: number }
+  | { event: 'TreeNode'; tree: number; page: number; level: number; keys: string[]; children: number[]; next: number }
 
 export interface Table {
   name: string
   columns: string[]
+  types: string[]
   page: number
   indexes: { column: string; primaryKey: boolean; root: number }[]
 }
@@ -49,6 +65,9 @@ export interface Table {
 export interface TreeNode { tree: number; page: number; level: number; keys: string[]; children: number[] }
 
 interface Before {
+  /** A query gives rows, a change a message, and a stopped statement the reason why. */
+  outcome: 'rows' | 'changed' | 'stopped'
+  message: string | null
   sql: string
   frames: number
   tables: Table[]
@@ -74,7 +93,20 @@ export interface Run extends Before {
   plan: PlanStep[]
 }
 
-export interface RunSummary { id: string; name: string; question: string; sql: string }
+export type Method = 'NESTED_LOOP' | 'HASH' | 'INDEX'
+
+/** A query that the site offers. */
+export interface Example { id: string; name: string; question: string; method: Method | null; sql: string }
+
+/** A statement that did not run at all. Places are there only if the SQL is wrong. */
+export interface Problem {
+  outcome: 'error' | 'refused' | 'broken' | 'halted'
+  message: string
+  place?: string
+  start?: number
+  end?: number
+  tables: Table[]
+}
 
 export function decode({ fields, events, ...before }: RunFile): Run {
   const named = events.map(([event, ...values]) => {
@@ -107,9 +139,9 @@ export function sources({ plan, events }: Run): Set<number> {
   return found
 }
 
-/** Who owns a page: a table, and whether it is one of its index pages. */
-export function pageOwner(run: Run, page: number): { table: string | null; index: boolean } {
-  const owner = run.owners[page]
+/** Who owns a page: a table, and whether it is one of its index pages. Taken are those of State. */
+export function pageOwner(run: Run, page: number, taken: Map<number, number>): { table: string | null; index: boolean } {
+  const owner = taken.get(page) ?? run.owners[page]
   for (const table of run.tables) {
     if (table.page === owner) return { table: table.name, index: false }
     if (table.indexes.some((index) => index.root === owner)) return { table: table.name, index: true }

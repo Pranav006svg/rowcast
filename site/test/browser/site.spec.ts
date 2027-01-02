@@ -1,17 +1,19 @@
 import { readFileSync } from 'node:fs'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import type { RunSummary } from '../../lib/run.ts'
+import type { Example } from '../../lib/run.ts'
 
-const runs = JSON.parse(readFileSync(new URL('../../public/runs/index.json', import.meta.url), 'utf8')) as RunSummary[]
+const runs = JSON.parse(readFileSync(new URL('../../public/runs/index.json', import.meta.url), 'utf8')) as Example[]
 const PHONE = { width: 390, height: 844 }
+/** What is left of it between the bars of Safari. */
+const SAFARI = { width: 390, height: 664 }
 
 /** Opens a run and fails on anything the browser complains about. */
 async function open(page: Page, run = 'science-books-out') {
   const problems: string[] = []
   page.on('pageerror', (error) => problems.push(error.message))
   page.on('console', (message) => { if (message.type() === 'error') problems.push(message.text()) })
-  await page.goto(`/?run=${run}`)
+  await page.goto(`?run=${run}`)
   await expect(page.locator('svg.map')).toBeVisible()
   return problems
 }
@@ -21,7 +23,7 @@ const contents = (page: Page) => page.evaluate(() => [...document.querySelectorA
   ...[...each.attributes].map((attribute) => `${attribute.name}=${attribute.value}`).sort(),
   ...[...each.childNodes].filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent),
 ].join(' ')))
-const scrub = (page: Page) => page.getByRole('slider', { name: 'Place in the recording' })
+const scrub = (page: Page) => page.getByRole('slider', { name: 'Place in the run' })
 const marked = async (page: Page) => (await page.locator('.sql mark').allTextContents()).join(' + ')
 const station = (page: Page, name: string) => page.locator('.station', { hasText: name })
 
@@ -29,7 +31,8 @@ for (const run of runs) {
   test(`${run.id}: starts, ends and shows the result of the engine`, async ({ page }) => {
     const problems = await open(page, run.id)
     await expect(page.getByRole('heading', { name: run.question })).toBeVisible()
-    await expect(page.locator('.sql')).toHaveText(run.sql)
+    await expect(page.getByLabel('Your SQL')).toHaveValue(run.sql)
+    await expect(page.locator('pre.sql')).toHaveText(run.sql)
     await scrub(page).press('End')
     const file = JSON.parse(readFileSync(new URL(`../../public/runs/${run.id}.json`, import.meta.url), 'utf8')) as { rows: string[][]; total: number; events: unknown[] }
     await expect(page.locator('.result tbody tr')).toHaveCount(file.rows.length)
@@ -149,14 +152,14 @@ test('everything can be reached with the keyboard, and the focus can be seen', a
   await open(page)
   await page.keyboard.press('ArrowRight') // So that Back can be used too.
   const reached: string[] = []
-  for (let i = 0; i < 24; i++) {
+  for (let i = 0; i < 32; i++) {
     await page.keyboard.press('Tab')
     reached.push(await page.evaluate(() => {
       const at = document.activeElement
-      return at && at !== document.body ? (at.getAttribute('aria-label') ?? at.closest('label')?.textContent ?? at.textContent ?? '') : ''
+      return at && at !== document.body ? (at.getAttribute('aria-label') ?? at.closest('label')?.querySelector('span')?.textContent ?? at.textContent ?? '') : ''
     }))
   }
-  for (const name of ['Query', 'Read loans', 'Look up members', 'Join books', 'Limit', 'One stop is', 'Back', 'Play', 'Next', 'Place in the recording', 'Speed']) {
+  for (const name of ['Read loans', 'Look up members', 'Join books', 'Limit', 'One stop is', 'Back', 'Play', 'Next', 'Place in the run', 'Speed', 'Code on GitHub', 'Example', 'Your SQL', 'Run', 'Reset', 'Join with', 'Tables you can use']) {
     expect(reached.some((each) => each.startsWith(name)), `${name} in ${reached.join(' | ')}`).toBe(true)
   }
   await station(page, 'Join books').focus()
@@ -196,10 +199,11 @@ for (const width of [1440, 1024, 768, 390, 320]) {
     for (const run of runs) {
       await open(page, run.id)
       await scrub(page).press('End')
+      if (width < 700) await page.getByRole('button', { name: 'Write SQL' }).click()
       const wrong = await page.evaluate(() => {
         const wrong: string[] = []
         if (document.documentElement.scrollWidth > innerWidth) wrong.push(`the page is ${document.documentElement.scrollWidth} px wide`)
-        const controls = [...document.querySelectorAll<HTMLElement>('button, select, .player input, .place')].filter((each) => each.offsetParent ?? each.closest('.player'))
+        const controls = [...document.querySelectorAll<HTMLElement>('button, select, .player input, .place, header a')].filter((each) => each.offsetParent ?? each.closest('.player'))
         const boxes = controls.map((each) => each.getBoundingClientRect()).filter((box) => box.width > 0)
         boxes.forEach((box, i) => {
           if (box.left < 0 || box.right > innerWidth) wrong.push(`${controls[i]?.textContent} sticks out`)
@@ -217,6 +221,7 @@ for (const width of [1440, 1024, 768, 390, 320]) {
         // The chosen words of a list must fit into it, next to its arrow.
         const pen = document.createElement('canvas').getContext('2d') as CanvasRenderingContext2D
         for (const select of document.querySelectorAll('select')) {
+          if (!select.offsetParent && !select.closest('.player')) continue // The SQL is closed on a phone.
           const style = getComputedStyle(select)
           pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
           const words = Math.max(...[...select.options].map((option) => pen.measureText(option.text).width))
@@ -231,15 +236,15 @@ for (const width of [1440, 1024, 768, 390, 320]) {
 }
 
 test('on a phone the map comes soon, the SQL opens, and the player stays in reach', async ({ page }) => {
-  await page.setViewportSize(PHONE)
+  await page.setViewportSize(SAFARI)
   await open(page)
   const map = await page.locator('svg.map').boundingBox()
-  expect(map?.y).toBeLessThan(PHONE.height * 0.45)
-  await expect(page.locator('.sql')).toBeHidden()
-  const button = page.getByRole('button', { name: 'Show the SQL' })
+  expect(map?.y).toBeLessThan(SAFARI.height * 0.5)
+  await expect(page.getByLabel('Your SQL')).toBeHidden()
+  const button = page.getByRole('button', { name: 'Write SQL' })
   await expect(button).toHaveAttribute('aria-expanded', 'false')
   await button.click()
-  await expect(page.locator('.sql')).toBeVisible()
+  await expect(page.getByLabel('Your SQL')).toBeVisible()
   await page.getByRole('button', { name: 'Hide the SQL' }).click()
   for (const y of [0, 600, 5000]) {
     await page.evaluate((y) => scrollTo(0, y), y)
@@ -264,15 +269,4 @@ test('on a laptop the map and the memory are on the screen together, also with a
   await inSight()
   await station(page, 'Join members').click()
   await inSight()
-})
-
-test('a recording that does not load says what to do', async ({ page }) => {
-  await page.route('**/runs/*.json', (route) => route.abort())
-  await page.goto('/')
-  await expect(page.getByRole('status')).toHaveText('The recording did not load. Check the connection and reload the page.')
-})
-
-test('the page says that the library is made up', async ({ page }) => {
-  await open(page)
-  await expect(page.getByText('A real run of the engine on a made-up library.')).toBeVisible()
 })

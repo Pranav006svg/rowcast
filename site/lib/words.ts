@@ -69,8 +69,38 @@ export function sentence(run: Run, event: TraceEvent): string {
     case 'HashSearched': return `${name} looked for ${key(event.key)} and found ${plural(event.rows, 'row')}.`
     case 'ConditionTested': return `${event.condition} is ${event.answer.toLowerCase()}.`
     case 'RowGrouped': return `The row went into ${event.isNew ? 'a new group' : 'the group'}${event.keys.length ? `, ${key(event.keys)}` : ''}.`
+    case 'PageWrite': return `Page ${event.page} was written to the file.`
+    case 'PoolNew': return `Page ${event.page} is new and gets place ${event.frame + 1}.`
+    case 'PoolWriteBack': return `Page ${event.page} was changed in memory, so it goes back to the file.`
+    case 'PageTaken': return `Page ${event.page} ${event.reused ? 'was free and is used again' : 'was added to the file'}.`
+    case 'PageFreed': return `Page ${event.page} is free now.`
+    case 'RowInsert': return `A row was written to page ${event.page}. It takes ${event.bytes} bytes.`
+    case 'RowDelete': return `The old row in page ${event.page} was marked as deleted.`
+    case 'TreeInsert': return `The index got the key ${shown(event.key)}, in page ${event.page}.`
+    case 'TreeDelete': return `The index lost the key ${shown(event.key)}, in page ${event.page}.`
+    case 'TreeSplit': return `Page ${event.page} of the index was full and became two, pages ${event.left} and ${event.right}.`
+    case 'TreeBorrow': return `Page ${event.to} of the index was too empty and got ${plural(event.keys, 'key')} from page ${event.from}.`
+    case 'TreeMerge': return `Pages ${event.kept} and ${event.freed} of the index became one.`
+    case 'TreeShrink': return `The index is one level less high.`
+    case 'TreeNode': return `Page ${event.page} of the index now holds ${plural(event.keys.length, 'key')}.`
     case 'JoinAlone': return event.kept ? 'The row found no partner and is kept, with NULLs.' : 'The row found no partner and is dropped.'
   }
+}
+
+/** A stop that writes: a row with its index entries, or all changed pages at the end. */
+function changed(events: TraceEvent[]): string | null {
+  const written = events.filter((event) => event.event === 'PageWrite').length
+  if (events.some((event) => event.event === 'PoolWriteBack' && event.reason === 'FLUSH')) {
+    return `The change is done. ${plural(written, 'page')} that ${written === 1 ? 'was' : 'were'} changed in memory went back to the file.`
+  }
+  const row = events.find((event) => event.event === 'RowInsert' || event.event === 'RowDelete')
+  if (!row) return null
+  const said = [sentence({} as Run, row)]
+  const keys = events.filter((event) => event.event === 'TreeInsert').length
+  const splits = events.filter((event) => event.event === 'TreeSplit')
+  if (row.event === 'RowInsert' && keys + splits.length) said.push(`The ${keys + splits.length > 1 ? 'indexes know' : 'index knows'} where it is.`)
+  for (const split of splits) said.push(sentence({} as Run, split))
+  return said.join(' ')
 }
 
 /** A whole stop: where its row came from and how far it got. */
@@ -79,8 +109,10 @@ export function story(run: Run, from: number, to: number): string {
   const last = events.at(-1)
   if (!last) return ''
   if (events.length === 1) return sentence(run, last)
+  const change = changed(events)
+  if (change) return change
   if (!events.some((event) => 'step' in event && event.event !== 'PlanStep' && event.event !== 'JoinChosen')) {
-    return `The parser read the SQL, and the planner made ${plural(run.plan.length, 'step')}.`
+    return run.plan.length ? `The parser read the SQL, and the planner made ${plural(run.plan.length, 'step')}.` : 'The parser read the SQL.'
   }
   const above = parents(run.plan)
   const top = above.indexOf(null)

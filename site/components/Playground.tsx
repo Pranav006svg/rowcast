@@ -1,19 +1,18 @@
 'use client'
 
-// The whole page. One number, the current stop, decides what every part shows, so the SQL, the map,
-// the result and the memory can never disagree.
+// The whole page: the visitor's SQL goes to the engine, and the player shows what it did. Where the
+// engine cannot run, the player gets a recording instead, and the page says so.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { decode, type PlanStep, type Run, type RunFile, type RunSummary } from '../lib/run.ts'
-import { stateAt, type State } from '../lib/state.ts'
-import { DETAILS, stopOf, stopsFor, usualDetail, type Detail } from '../lib/stops.ts'
-import { number, plural, shown, story, title, waiting } from '../lib/words.ts'
-import { FilePages, Pool } from './Memory.tsx'
-import { RouteMap } from './RouteMap.tsx'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Engine, type Answer, type Status } from '../lib/engine.ts'
+import { CODE, engineFile, file } from '../lib/place.ts'
+import { usePlayer } from '../lib/player.ts'
+import { decode, type Example, type Method, type Problem, type Run, type RunFile, type Table } from '../lib/run.ts'
+import { plural } from '../lib/words.ts'
+import { Editor } from './Editor.tsx'
+import { Chosen, Controls, MemoryParts, Outcome, Route } from './Running.tsx'
 import { Sql } from './Sql.tsx'
-import { TreePath } from './TreePath.tsx'
 
-const SPEEDS = [{ name: 'Slow', stops: 2 }, { name: 'Medium', stops: 10 }, { name: 'Fast', stops: 50 }]
 const PHONE = '(max-width: 700px)'
 
 function usePhone(): boolean {
@@ -28,233 +27,185 @@ function usePhone(): boolean {
   )
 }
 
-export function Playground({ runs }: { runs: RunSummary[] }) {
-  const [id, setId] = useState(runs[0]?.id ?? '')
-  const [run, setRun] = useState<Run & { id: string } | null>(null)
-  const [failed, setFailed] = useState(false)
-  const summary = runs.find((each) => each.id === id)
+export function Playground({ examples }: { examples: [Example, ...Example[]] }) {
+  const [example, setExample] = useState(examples[0])
+  const [text, setText] = useState(example.sql)
+  const [method, setMethod] = useState(example.method)
+  const [status, setStatus] = useState<Status>('loading')
+  const [run, setRun] = useState<Run | null>(null)
+  const [problem, setProblem] = useState<Problem | null>(null)
+  const [tables, setTables] = useState<Table[]>([])
+  const [lost, setLost] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState(false)
+  const [fresh, setFresh] = useState(false)
+  const library = useRef<Table[]>([])
+  const engine = useRef<Engine | null>(null)
+  const asked = useRef(0)
+  const phone = usePhone()
+  const player = usePlayer(run, typed)
+  const recorded = status === 'unsupported' || status === 'unreachable'
 
-  // A link can name a run: /?run=popular-topics
+  const show = useCallback((answer: Answer) => {
+    setTables(answer.tables)
+    if (!library.current.length) library.current = answer.tables
+    if (answer.outcome === 'rows' || answer.outcome === 'changed' || answer.outcome === 'stopped') {
+      const next = decode(answer as RunFile)
+      // A page can only draw a statement that did something.
+      setRun(next.events.length ? next : null)
+      setProblem(null)
+      setOpen(false) // On a phone, so that the map is in sight.
+    } else {
+      setRun(null)
+      setProblem(answer as Problem)
+      setOpen(true)
+    }
+  }, [])
+
+  const ask = useCallback((sql: string, method: Method | null, typed = false) => {
+    const number = ++asked.current
+    setFresh(false)
+    void engine.current?.run(sql, method).then((answer) => { if (number !== asked.current) return
+      setTyped(typed)
+      show(answer)
+    })
+  }, [show])
+
+  // A link can name an example: /rowcast/?run=popular-topics
   useEffect(() => {
-    const named = new URLSearchParams(location.search).get('run')
-    if (named && runs.some((each) => each.id === named)) setId(named)
-  }, [runs])
+    const name = new URLSearchParams(location.search).get('run')
+    const first = examples.find((each) => each.id === name) ?? examples[0]
+    setExample(first)
+    setText(first.sql)
+    setMethod(first.method)
+    engine.current = new Engine({ worker: engineFile('worker.js'), runtime: engineFile('engine/engine.wasm-runtime.js'), wasm: engineFile('engine/engine.wasm') }, setStatus)
+    ask(first.sql, first.method)
+    return () => engine.current?.close()
+  }, [examples, ask])
 
   useEffect(() => {
+    if (!recorded) return
     const stop = new AbortController()
     setRun(null)
-    setFailed(false)
-    fetch(`runs/${id}.json`, { signal: stop.signal })
+    setLost(false)
+    fetch(file(`runs/${example.id}.json`), { signal: stop.signal })
       .then((answer) => {
         if (!answer.ok) throw new Error(`${answer.status}`)
         return answer.json() as Promise<RunFile>
       })
-      .then((file) => setRun({ ...decode(file), id }))
-      .catch(() => { if (!stop.signal.aborted) setFailed(true) })
+      .then(show)
+      .catch(() => { if (!stop.signal.aborted) setLost(true) })
     return () => stop.abort()
-  }, [id])
+  }, [recorded, example, show])
 
-  const choose = (next: string) => {
-    setId(next)
-    history.replaceState(null, '', `?run=${next}`)
+  const choose = (id: string) => {
+    const next = examples.find((each) => each.id === id)
+    if (!next) return
+    setExample(next)
+    setText(next.sql)
+    setMethod(next.method)
+    setProblem(null)
+    history.replaceState(null, '', `?run=${next.id}`)
+    if (recorded) setRun(null) // Together with the question, so that no old map stands under it.
+    else ask(next.sql, next.method)
+  }
+  const again = () => {
+    engine.current?.reset()
+    ask(example.sql, example.method)
+  }
+  const reset = () => {
+    asked.current++ // An answer that is still on its way is about the old library.
+    engine.current?.reset()
+    setRun(null)
+    setProblem(null)
+    setTables(library.current)
+    setFresh(true)
   }
 
-  const head = (
-    <>
-      <header>
-        <h1>Rowcast</h1>
-        <label>
-          <span>Query</span>
-          <select value={id} onChange={(event) => choose(event.target.value)}>
-            {runs.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}
-          </select>
-        </label>
-      </header>
-      <h2 className="question">{summary?.question}</h2>
-      <p className="made-up">A real run of the engine on a made-up library.</p>
-    </>
-  )
-  if (run && run.id === id) return <Running key={id} run={run} head={head} />
+  const own = text.trim() !== example.sql
+  const step = player && player.selected !== null ? player.run.plan[player.selected] : undefined
+  const marked = player && player.run.sql === text ? <Sql run={player.run} step={player.selected ?? player.state.active} /> : null
+  const stopped = run?.outcome === 'stopped'
   return (
-    <main className="playground">
+    <main className="playground" data-busy={status === 'running' || undefined}>
       <div className="intro">
-        {head}
-        <pre className="sql">{summary?.sql}</pre>
-        <p className="now" role="status">{failed ? 'The recording did not load. Check the connection and reload the page.' : 'Loading the recording…'}</p>
-      </div>
-    </main>
-  )
-}
-
-function Running({ run, head }: { run: Run; head: React.ReactNode }) {
-  const [detail, setDetail] = useState<Detail>(() => usualDetail(run))
-  const [stop, setStop] = useState(0)
-  const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState(1)
-  const [selected, setSelected] = useState<number | null>(null)
-  const [sqlOpen, setSqlOpen] = useState(false)
-  const phone = usePhone()
-
-  const stops = useMemo(() => stopsFor(run, detail), [run, detail])
-  const last = stops.length - 1
-  const from = (stops[stop - 1] ?? -1) + 1
-  const to = stops[stop] ?? 0
-  const state = useMemo(() => stateAt(run, to, from), [run, to, from])
-  const now = story(run, from, to)
-
-  useEffect(() => {
-    if (!playing) return
-    const timer = setInterval(() => setStop((at) => Math.min(last, at + 1)), 1000 / (SPEEDS[speed]?.stops ?? 1))
-    return () => clearInterval(timer)
-  }, [playing, speed, last])
-  useEffect(() => { if (stop === last) setPlaying(false) }, [stop, last])
-
-  const go = (to: number) => {
-    setPlaying(false)
-    setStop(Math.max(0, Math.min(last, to)))
-  }
-  const play = () => {
-    if (!playing && stop === last) setStop(0)
-    setPlaying(!playing)
-  }
-
-  // The keys work anywhere on the page, except where a control has its own use for them.
-  const keys = useRef({ go, play, stop })
-  useEffect(() => { keys.current = { go, play, stop } })
-  // Before the page is painted, so that no key is lost once the map can be seen.
-  useLayoutEffect(() => {
-    const pressed = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey) return
-      const target = event.target instanceof Element ? event.target : null
-      if (event.key === 'Escape') return setSelected(null)
-      if (target?.closest('input, select, textarea')) return
-      const { go, play, stop } = keys.current
-      if (event.key === 'ArrowRight') go(stop + 1)
-      else if (event.key === 'ArrowLeft') go(stop - 1)
-      else if (event.key === ' ' && !target?.closest('button, a, [role=button]')) play()
-      else return
-      event.preventDefault()
-    }
-    addEventListener('keydown', pressed)
-    return () => removeEventListener('keydown', pressed)
-  }, [])
-
-  const changeDetail = (next: Detail) => {
-    setPlaying(false)
-    setDetail(next)
-    setStop(stopOf(stopsFor(run, next), to)) // Stays at the same event.
-  }
-
-  const step = selected === null ? undefined : run.plan[selected]
-  const indexes = run.plan.filter((each) => each.kind === 'INDEX').length
-  return (
-    <main className="playground">
-      <div className="intro">
-        {head}
-        <div className="sql-box" data-open={sqlOpen || undefined}>
-          <button type="button" aria-expanded={sqlOpen} aria-controls="sql" onClick={() => setSqlOpen(!sqlOpen)}>{sqlOpen ? 'Hide the SQL' : 'Show the SQL'}</button>
-          <Sql run={run} step={selected ?? state.active} />
+        <header>
+          <h1>Rowcast</h1>
+          <p className="what">A SQL database I built from scratch in Java</p>
+          <p className="who">Pranav Kumar M P <a href={CODE}><span className="long">Code on </span>GitHub</a></p>
+        </header>
+        <div className="choose">
+          <label>
+            <span>Example</span>
+            <select value={own ? '' : example.id} onChange={(event) => choose(event.target.value)}>
+              {own && <option value="">Your own SQL</option>}
+              {examples.map((each) => <option key={each.id} value={each.id}>{each.name}</option>)}
+            </select>
+          </label>
+          <button type="button" className="opener" aria-expanded={open} aria-controls="sql-box" onClick={() => setOpen(!open)}>
+            {open ? 'Hide the SQL' : recorded ? 'Show the SQL' : 'Write SQL'}
+          </button>
         </div>
-        <p className="now" aria-live={playing ? 'off' : 'polite'}>{now}</p>
-        {step && <Chosen run={run} step={step} state={state} onClose={() => setSelected(null)} />}
-      </div>
-
-      <div className="route">
-        <Groups run={run} stops={stops.length} detail={detail} onChange={changeDetail} />
-        <div className="map-box">
-          <RouteMap run={run} state={state} wide={!phone} selected={selected} onSelect={(next) => setSelected(next === selected ? null : next)} />
+        <h2 className="question">{own ? 'Your own SQL' : example.question}</h2>
+        {recorded ? (
+          <div className="recording">
+            <p><strong>This is a recording.</strong> {status === 'unsupported'
+              ? 'The database needs WebAssembly, and this browser cannot run it. So you see runs that were saved before, and you cannot type your own SQL.'
+              : 'The database did not load, perhaps because of the connection. So you see runs that were saved before, and you cannot type your own SQL.'}</p>
+            {status === 'unreachable' && <button type="button" onClick={again}>Try again</button>}
+          </div>
+        ) : <p className="live">Live in your browser, on made-up data.</p>}
+        <div id="sql-box" className="sql-box" data-open={open || undefined}>
+          {recorded
+            ? <pre className="sql">{marked ?? text}</pre>
+            : <Editor
+                text={text} method={method} problem={problem} running={status === 'running'} ready={status === 'ready'} tables={tables} marked={marked}
+                onText={(next) => { setText(next); setProblem(null) }} onMethod={setMethod}
+                onRun={() => { if (text.trim()) ask(text, method, true) }} onStop={() => engine.current?.stop()} onReset={reset}
+              />}
         </div>
-        <Pool run={run} state={state} />
+        {stopped && <p className="problem" role="alert">{run.message}</p>}
       </div>
 
-      <Outcome run={run} state={state} atEnd={stop === last} />
-
-      <div className="memory">
-        {indexes > 1 && <TreePath run={run} state={state} />}
-        <FilePages run={run} state={state} />
-      </div>
+      {player ? (
+        <>
+          <div className="words">
+            <p className="now" aria-live={player.playing ? 'off' : 'polite'}>{player.now}</p>
+            {typed && player.stop === player.stops - 1 && run?.outcome === 'rows' && <p><a href="#result">See the result: {plural(run.rowCount, 'row')}</a></p>}
+            {step && <Chosen run={player.run} step={step} state={player.state} onClose={() => player.select(null)} />}
+          </div>
+          <Route player={player} phone={phone} />
+          <Outcome player={player} />
+          <MemoryParts player={player} />
+          <Controls player={player} />
+        </>
+      ) : (
+        <div className="route empty">
+          <p role="status">
+            {problem ? 'There is no map, because this statement did not run.'
+              : fresh ? 'You have a fresh library. Everything that you changed is gone. Run a statement or choose an example.'
+              : lost ? 'The recording did not load. Check the connection and reload the page.'
+                : recorded ? 'Loading the recording…'
+                  : status === 'loading' ? 'Starting the database in your browser. The first time, it has to be downloaded (0.3 MB)…'
+                    : 'Running…'}
+          </p>
+        </div>
+      )}
 
       <footer>
         <p>
-          Every picture here is drawn from events that the engine recorded while it ran the query. The
+          Every picture here is drawn from events that the engine reports while it runs the SQL. The
           library is made up: its members, its loans and most of its books. Some science books are real
           titles by their real authors.
         </p>
-        <p className="keys-help">Keys: space plays and pauses, the left and right arrows go one stop back or on.</p>
+        <p>
+          The database runs on your device, and nothing you type leaves it. So that it cannot slow your
+          device down, a statement may have 5,000 letters, run for 5 seconds and hold 50,000 rows, and
+          your copy may grow to 4 MB. If one of these is reached, the page says so and nothing is
+          changed. Your changes are gone when you reload the page.
+        </p>
+        <p className="keys-help">Keys: Ctrl and Enter runs the SQL, space plays and pauses, the left and right arrows go one stop back or on.</p>
       </footer>
-
-      <div className="player" role="group" aria-label="Player">
-        <div className="buttons">
-          <button type="button" onClick={() => go(stop - 1)} disabled={stop === 0}>Back</button>
-          <button type="button" className="play" onClick={play}>{playing ? 'Pause' : 'Play'}</button>
-          <button type="button" onClick={() => go(stop + 1)} disabled={stop === last}>Next</button>
-        </div>
-        <input
-          type="range" min={0} max={last} value={stop} aria-label="Place in the recording"
-          aria-valuetext={`Stop ${number(stop + 1)} of ${number(stops.length)}. ${now}`}
-          style={{ '--done': `${(stop / last) * 100}%` } as React.CSSProperties}
-          onChange={(event) => go(Number(event.target.value))}
-        />
-        <p className="place">Stop {number(stop + 1)} of {number(stops.length)}</p>
-        <label>
-          <span>Speed</span>
-          <select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>
-            {SPEEDS.map((each, i) => <option key={each.name} value={i}>{each.name}</option>)}
-          </select>
-        </label>
-      </div>
     </main>
-  )
-}
-
-/** Says how the events are grouped, and if the recording was cut. Nothing is shortened silently. */
-function Groups({ run, stops, detail, onChange }: { run: Run; stops: number; detail: Detail; onChange: (detail: Detail) => void }) {
-  const kept = run.events.length
-  return (
-    <div className="groups">
-      <p>
-        {kept < run.total
-          ? <><strong>Cut short:</strong> this run had {number(run.total)} events, and only the first {number(kept)} were kept. They are shown in {plural(stops, 'stop')}.</>
-          : kept === stops ? <>This run had {number(kept)} events. Each is a stop.</>
-            : <>This run had {number(kept)} events. They are grouped into {plural(stops, 'stop')}.</>}
-      </p>
-      <label>
-        <span>One stop is</span>
-        <select value={detail} onChange={(event) => onChange(event.target.value as Detail)}>
-          {DETAILS.map((each) => <option key={each.value} value={each.value}>{each.label}</option>)}
-        </select>
-      </label>
-    </div>
-  )
-}
-
-/** What the engine says about the chosen step. */
-function Chosen({ run, step, state, onClose }: { run: Run; step: PlanStep; state: State; onClose: () => void }) {
-  const way = run.events.find((event) => event.event === 'JoinChosen' && event.step === step.step)
-  return (
-    <section className="chosen" aria-labelledby="chosen-title">
-      <h2 id="chosen-title">{title(step)}</h2>
-      <p>The engine’s plan says: {step.label}.{way?.event === 'JoinChosen' && ` It uses this ${way.method} because ${way.why}.`}</p>
-      <p>From the SQL: {step.parts.map((part, i) => <span key={part.start}>{i > 0 && ' and '}<code>{run.sql.slice(part.start, part.end).replace(/\s+/g, ' ')}</code></span>)}</p>
-      <p>Asked for a row {plural(state.asked[step.step] ?? 0, 'time')}, gave {plural(state.given[step.step] ?? 0, 'row')}.</p>
-      <button type="button" onClick={onClose}>Close</button>
-    </section>
-  )
-}
-
-function Outcome({ run, state, atEnd }: { run: Run; state: State; atEnd: boolean }) {
-  const cut = atEnd && run.events.length < run.total
-  const rows = cut ? run.rows : state.result
-  return (
-    <section className="result" aria-labelledby="result-title">
-      <h2 id="result-title">{cut ? 'The recording ends here' : rows.length ? atEnd ? 'Result' : 'Result so far' : atEnd ? 'The result has no rows' : 'No rows yet'}</h2>
-      {cut && <p>The engine went on. This is the result of the whole run.</p>}
-      {rows.length > 0 ? (
-        <table>
-          <thead><tr>{run.columns.map((column) => <th key={column} scope="col">{column}</th>)}</tr></thead>
-          <tbody>{rows.map((row, i) => <tr key={i}>{row.map((value, k) => <td key={k} className={/\s/.test(value) ? undefined : 'whole'}>{shown(value)}</td>)}</tr>)}</tbody>
-        </table>
-      ) : !atEnd && <p>{waiting(run, state)}</p>}
-    </section>
   )
 }

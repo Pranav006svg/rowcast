@@ -6,6 +6,7 @@ import { title } from '../../lib/words.ts'
 import { makePlan, runs } from './plans.ts'
 
 const TAILS: Record<string, Kind[]> = {
+  nothing: [],
   'columns only': ['COLUMNS'],
   'everything but groups': ['FILTER', 'SORT', 'COLUMNS', 'LIMIT'],
   'GROUP BY': ['GROUP', 'COLUMNS'],
@@ -19,7 +20,7 @@ function check(plan: PlanStep[], map: MapLayout) {
   const above = parents(plan)
   assert.equal(map.stations.length, plan.length, 'a station for every step')
   assert.deepEqual(new Set(map.stations.map((station) => station.step)).size, plan.length)
-  assert.equal(map.lines.length, leaves(plan).length, 'a line for every table')
+  assert.equal(map.lines.length, plan.length > 1 ? leaves(plan).length : 0, 'a line for every table, if there is a way to go')
   assert.equal(map.tracks.length, plan.length - 1, 'a way out of every step but the top')
 
   const at = (step: number) => map.stations.find((station) => station.step === step)?.at
