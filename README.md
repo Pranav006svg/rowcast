@@ -4,7 +4,7 @@
 
 Rowcast is a SQL database being written from scratch in Java, with a small neural network that will help it choose faster query plans.
 
-**In progress.** It runs SQL with joins and groups from a small command-line shell and keeps the data in a file. Transactions, crash recovery, the neural network and the website are not built yet.
+**In progress.** It runs SQL with joins and groups from a small command-line shell and keeps the data in a file. A web page plays six recorded queries step by step, but it is not online yet and you cannot type your own SQL there. Transactions, crash recovery and the neural network are not built yet.
 
 ## Why
 
@@ -29,6 +29,14 @@ rowcast> SELECT name, COUNT(mark), AVG(mark) FROM students LEFT JOIN marks ON id
 
 `.steps on` shows every step of a query asking the one below for its next row, and `.indexes off` shows what an index saves. `.join loop`, `.join hash` and `.join index` choose how tables are joined. `.help` lists the rest.
 
+To watch recorded queries run, you need Node 24 and pnpm 12. Then open http://localhost:3000:
+
+```
+cd site
+pnpm install
+pnpm dev
+```
+
 To run the tests: `./gradlew build`. With Node 24, `./gradlew :experiments:browser:browserCheck` compiles the engine to WebAssembly and fails if any answer differs from the JVM.
 
 ## What is here
@@ -47,6 +55,7 @@ To run the tests: `./gradlew build`. With Node 24, `./gradlew :experiments:brows
 - [`Pager`](engine/src/main/java/rowcast/storage/Pager.java) gives each page a checksum when it is written and checks it when it is read. A changed byte is reported as a damaged page, not returned as data.
 - [`RowFormat`](engine/src/main/java/rowcast/row/RowFormat.java) turns integers, decimals, text, booleans, dates and nulls into bytes. Each row also stores which transaction created it and which deleted it. Transactions themselves do not exist yet.
 - [`Trace`](engine/src/main/java/rowcast/trace/Trace.java) reports page reads and writes, what the buffer pool does with each page, row changes, each token and part of a statement, every row that one step of a query gives to the next, what a join looks up and which group a row goes into, and every tree node that is visited, split or merged, as they happen.
+- [`site`](site) is the page that plays a recorded query: the rows moving along a map, the pages in memory, the way through an index and the SQL behind each step. [`state.ts`](site/lib/state.ts) works out every moment from the engine's events alone, and [`layout.ts`](site/lib/layout.ts) draws the map from the plan, so [no query has its own drawing](docs/ARCHITECTURE.md#how-the-player-works). [`RecordRuns`](experiments/sql/src/main/java/rowcast/experiment/sql/RecordRuns.java) makes the recordings, and CI fails if the engine would now record something else.
 - [`experiments/browser`](experiments/browser) runs the engine code, and other database-shaped work, on the JVM and as WebAssembly, and compares the two. CI does this in Node; `browsers.mjs` does it in Chromium, Firefox and WebKit.
 - [`experiments/pool`](experiments/pool) compares ways to run the buffer pool and counts what it saves.
 - [`experiments/tree`](experiments/tree) counts what the index saves, breaks the tree on purpose to see if the tests notice, and draws a small tree step by step.
@@ -118,6 +127,7 @@ It helps little when rows are wanted at random or the whole table is scanned, an
 
 ## Limits today
 
+- The web page plays recordings only. A recording keeps at most 12,000 events; one of the six had more, and the page says where it was cut. It has been tested in Chromium, Firefox and WebKit at phone sizes, but not yet on a real phone.
 - There is no `RIGHT JOIN`, `DISTINCT`, `LIKE`, `UNION` or query inside a query, and tables cannot be changed or dropped. Only the first mistake in a statement is reported.
 - An index is used only for `column = value`. A range such as `age > 18` reads the whole table.
 - Tables are joined in the order they are written, and `WHERE` is tested after all joins. With a join, no index is used for `WHERE`.
