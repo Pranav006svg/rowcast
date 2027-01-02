@@ -2,6 +2,7 @@ package rowcast.query;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.TreeSet;
 import rowcast.catalog.Catalog;
 import rowcast.catalog.Column;
@@ -81,6 +82,11 @@ public final class Database implements AutoCloseable {
     /** All tables, sorted by name. */
     public List<Table> tables() {
         return catalog.tables();
+    }
+
+    /** Who owns each page in use: the first page of a table or the root of an index. */
+    public Map<Integer, Integer> pageOwners() {
+        return space.owners();
     }
 
     public Result run(String sql) {

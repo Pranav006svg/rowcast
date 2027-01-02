@@ -418,6 +418,7 @@ class ParserTest {
     private static void fails(String sql, String expected) {
         var error = assertThrows(SqlException.class, () -> Parser.parse(sql), sql);
         assertEquals(expected.stripTrailing(), error.getMessage());
+        assertTrue(error.getMessage().startsWith(error.place() + ": " + error.problem() + "\n"));
     }
 
     @Test

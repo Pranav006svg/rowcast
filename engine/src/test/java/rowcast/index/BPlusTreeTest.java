@@ -2,6 +2,7 @@ package rowcast.index;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -598,6 +599,11 @@ class BPlusTreeTest {
                                 tree.root(), page, node.level, keys, children, node.next),
                         drawn.get(page));
             }
+            // And a tree that nobody listened to can be told from its pages alone.
+            var told = new HashMap<Integer, TraceEvent.TreeNode>();
+            for (var node : tree.nodes()) assertNull(told.put(node.page(), node));
+            assertEquals(drawn, told);
+            assertEquals(tree.root(), tree.nodes().getFirst().page());
         }
     }
 

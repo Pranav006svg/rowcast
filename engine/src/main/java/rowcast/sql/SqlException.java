@@ -17,14 +17,21 @@ public final class SqlException extends RuntimeException {
 
     private static final int AFTER = 30;
 
+    private final String place;
     private final String problem;
     private final Span span;
 
     public SqlException(String sql, Span span, String problem) {
         String clean = Letters.shown(problem); // It may repeat a name or a text from the SQL.
         super(place(sql, span.start()) + ": " + clean + "\n" + picture(sql, span.start()));
+        this.place = place(sql, span.start());
         this.problem = clean;
         this.span = span;
+    }
+
+    /** Where it went wrong, such as "Line 2, column 7". */
+    public String place() {
+        return place;
     }
 
     /** What is wrong, without the place and the picture. */

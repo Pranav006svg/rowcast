@@ -4,6 +4,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
 import rowcast.trace.Trace;
 import rowcast.trace.TraceEvent;
 
@@ -150,6 +152,20 @@ public final class PageSpace {
             }
         }
         return free;
+    }
+
+    /** Who owns each page that a table or a tree uses. Reads the whole file. */
+    public Map<Integer, Integer> owners() {
+        var owners = new TreeMap<Integer, Integer>();
+        for (int id = 0; id < pool.pageCount(); id++) {
+            try (var pinned = pool.pin(id)) {
+                PageType type = pinned.page().type();
+                if (type == PageType.ROWS || type == PageType.TREE) {
+                    owners.put(id, pinned.page().owner());
+                }
+            }
+        }
+        return owners;
     }
 
     /**

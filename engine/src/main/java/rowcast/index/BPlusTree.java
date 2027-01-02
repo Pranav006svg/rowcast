@@ -1,5 +1,6 @@
 package rowcast.index;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import rowcast.row.RowAddress;
@@ -366,6 +367,21 @@ public final class BPlusTree {
         if (trace.on()) trace.emit(describe(node));
     }
 
+    /**
+     * Every node, each before the ones below it, told as in a trace. For drawing a tree that was
+     * there before anybody listened.
+     */
+    public List<TraceEvent.TreeNode> nodes() {
+        var nodes = new ArrayList<TraceEvent.TreeNode>();
+        var waiting = new ArrayDeque<Integer>(List.of(root));
+        while (!waiting.isEmpty()) {
+            TraceEvent.TreeNode node = describe(read(waiting.remove()));
+            nodes.add(node);
+            waiting.addAll(node.children());
+        }
+        return nodes;
+    }
+
     NodeSize size() {
         return size;
     }
@@ -385,7 +401,7 @@ public final class BPlusTree {
         return KeyFormat.describe(Entry.key(entry));
     }
 
-    private TraceEvent describe(Node node) {
+    private TraceEvent.TreeNode describe(Node node) {
         var keys = new ArrayList<String>();
         var children = new ArrayList<Integer>();
         if (node.level > 0) children.add(node.link);

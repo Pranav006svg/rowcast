@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.TreeMap;
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,17 @@ class PageSpaceTest {
         messageOf(() -> space.pin(table, PageType.ROWS, tree));
         messageOf(() -> space.pin(0, PageType.ROWS, table));
         messageOf(() -> new RowStore(space, tree, Trace.OFF));
+        assertEquals(List.of(), pool.pinnedPages());
+    }
+
+    @Test
+    void everyPageInUseHasAnOwner() {
+        int table = space.take(PageType.ROWS, 0);
+        int tree = space.take(PageType.TREE, 0);
+        int second = space.take(PageType.ROWS, table);
+        int freed = space.take(PageType.TREE, tree);
+        space.free(freed);
+        assertEquals(Map.of(table, table, tree, tree, second, table), space.owners());
         assertEquals(List.of(), pool.pinnedPages());
     }
 
