@@ -32,8 +32,15 @@ jobs:
         run: ./gradlew :browser:recordRuns && git diff --exit-code site/public/runs
       - name: The engine that visitors get answers like the recordings
         run: ./gradlew :browser:liveCheck
+      - name: Keep the engine for the site
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine
+          path: site/public/engine
+          if-no-files-found: error
 
   site:
+    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -49,10 +56,39 @@ jobs:
           node-version: 24
           cache: pnpm
           cache-dependency-path: site/pnpm-lock.yaml
+      - name: The engine that the build job made and checked
+        uses: actions/download-artifact@v8
+        with:
+          name: engine
+          path: site/public/engine
       - run: pnpm install --frozen-lockfile
       - run: pnpm unit
       - run: pnpm build
       - run: pnpm types
       - run: pnpm exec playwright install --with-deps chromium firefox webkit
-      - name: Keyboard, contrast, phone sizes and every recorded run in three browsers
+      - name: Own SQL, limits, keyboard, contrast, phone sizes and no WebAssembly, in three browsers
         run: pnpm browser
+      - name: Keep the tested site for publishing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/out
+
+  # Publishes exactly the files that were tested above, and only if everything passed.
+  publish:
+    needs: [build, site]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - id: pages
+        uses: actions/deploy-pages@v5
