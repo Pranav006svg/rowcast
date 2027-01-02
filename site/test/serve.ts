@@ -23,7 +23,7 @@ createServer((request, response) => {
   }
   const type = types[extname(file)] ?? 'application/octet-stream'
   const small = !/woff2|png/.test(type) && /gzip/.test(String(request.headers['accept-encoding']))
-  response.writeHead(200, { 'content-type': type, ...(small && { 'content-encoding': 'gzip' }) })
+  response.writeHead(200, { 'content-type': type, 'cache-control': 'max-age=600', ...(small && { 'content-encoding': 'gzip' }) })
   if (small) createReadStream(file).pipe(createGzip({ level: 6 })).pipe(response)
   else createReadStream(file).pipe(response)
 }).listen(port, '127.0.0.1', () => console.log(`http://localhost:${port}${PLACE}/`))
