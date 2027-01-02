@@ -3,7 +3,7 @@
 // The whole page. One number, the current stop, decides what every part shows, so the SQL, the map,
 // the result and the memory can never disagree.
 
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { decode, type PlanStep, type Run, type RunFile, type RunSummary } from '../lib/run.ts'
 import { stateAt, type State } from '../lib/state.ts'
 import { DETAILS, stopOf, stopsFor, usualDetail, type Detail } from '../lib/stops.ts'
@@ -121,7 +121,8 @@ function Running({ run, head }: { run: Run; head: React.ReactNode }) {
   // The keys work anywhere on the page, except where a control has its own use for them.
   const keys = useRef({ go, play, stop })
   useEffect(() => { keys.current = { go, play, stop } })
-  useEffect(() => {
+  // Before the page is painted, so that no key is lost once the map can be seen.
+  useLayoutEffect(() => {
     const pressed = (event: KeyboardEvent) => {
       if (event.ctrlKey || event.metaKey || event.altKey) return
       const target = event.target instanceof Element ? event.target : null

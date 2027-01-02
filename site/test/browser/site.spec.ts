@@ -130,6 +130,20 @@ test('changing the size of a stop stays at the same event', async ({ page }) => 
   expect(await page.locator('.station').allTextContents()).toEqual(sentence)
 })
 
+test('the keys work from the moment the map is there', async ({ page }) => {
+  // Presses the key in the same instant that the map enters the page, which no visitor can beat.
+  await page.addInitScript(() => {
+    const watch = new MutationObserver(() => {
+      if (!document.querySelector('svg.map')) return
+      watch.disconnect()
+      dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+    })
+    watch.observe(document, { childList: true, subtree: true })
+  })
+  await open(page)
+  await expect(page.getByRole('button', { name: 'Back' })).toBeEnabled()
+})
+
 test('everything can be reached with the keyboard, and the focus can be seen', async ({ page, browserName }) => {
   test.skip(browserName === 'webkit', 'Safari on a Mac skips buttons unless the user turns that on')
   await open(page)
