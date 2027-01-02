@@ -4,6 +4,9 @@ import type { NextConfig } from 'next'
 const config: NextConfig = {
   output: 'export',
   devIndicators: false,
+  // Otherwise `next dev` writes a file of its own into the folder of everyone who tries the site.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   turbopack: { root: import.meta.dirname },
 }
 export default config
