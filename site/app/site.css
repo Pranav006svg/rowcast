@@ -119,12 +119,15 @@ td { border-top: 1px solid var(--rule); padding: 0.35rem 0.6rem 0.25rem 0; verti
 
 .pool > ol { margin-top: 0.5rem; }
 .file, .tree-path { display: grid; gap: 0.5rem; align-content: start; min-width: 0; }
+.pool ol { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
+/* Twelve boxes in a row only if the longest name of a table of the library fits in one. */
+.pool { container-type: inline-size; }
+@container (max-width: 840px) { .pool ol { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .route .pool { background: var(--page); padding: 0.6rem 1.25rem 0.9rem; border-top: 2px solid var(--rule); }
 .pool > h2, .pool > p { display: inline; }
 .pool > h2 { margin-right: 0.6rem; }
 .pool > p { max-width: none; }
-.pool ol { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; }
-.pool li { display: grid; border-top: 6px solid var(--rule); padding: 0.35rem 0.5rem 0.25rem; min-height: 4.9rem; align-content: start; font-size: 0.8125rem; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; background: var(--band); transition: background var(--move); }
+.pool li { display: grid; border-top: 6px solid var(--rule); padding: 0.35rem 0.3rem 0.25rem; min-height: 4.9rem; align-content: start; font-size: 0.8125rem; line-height: 1.2; min-width: 0; overflow-wrap: anywhere; background: var(--band); transition: background var(--move); }
 .pool li strong { font-size: 1.125rem; }
 .pool li em { font-style: normal; font-weight: 700; }
 .pool li[data-new] { background: var(--mark); box-shadow: inset 0 0 0 2px var(--ink); }

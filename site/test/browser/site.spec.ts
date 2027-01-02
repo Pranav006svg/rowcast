@@ -270,3 +270,24 @@ test('on a laptop the map and the memory are on the screen together, also with a
   await station(page, 'Join members').click()
   await inSight()
 })
+
+test('the name of a table in memory is never broken in two', async ({ page }) => {
+  for (const width of [1920, 1440, 1280, 1180, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 800 })
+    await open(page)
+    const broken = await page.evaluate(() => [...document.querySelectorAll('.pool li')].flatMap((box) => {
+      const words = document.createTreeWalker(box, NodeFilter.SHOW_TEXT)
+      const wrong: string[] = []
+      for (let text = words.nextNode(); text; text = words.nextNode()) {
+        for (const { 0: word, index } of (text.textContent ?? '').matchAll(/\S+/g)) {
+          const range = document.createRange()
+          range.setStart(text, index)
+          range.setEnd(text, index + word.length)
+          if (new Set([...range.getClientRects()].map((each) => Math.round(each.top))).size > 1) wrong.push(word)
+        }
+      }
+      return wrong
+    }))
+    expect(broken, `${width} px`).toEqual([])
+  }
+})
