@@ -98,6 +98,19 @@ export function Playground({ examples }: { examples: [Example, ...Example[]] }) 
     return () => stop.abort()
   }, [recorded, example, show])
 
+  // The old map and rows are not the answer to the statement that runs now, so they go. Most
+  // statements are done before that, and nothing flickers.
+  useEffect(() => {
+    if (status !== 'running') return
+    const timer = setTimeout(() => {
+      // The answer may have come in this very moment, and it must stay.
+      if (!engine.current?.busy) return
+      setRun(null)
+      setProblem(null)
+    }, 300)
+    return () => clearTimeout(timer)
+  }, [status])
+
   const choose = (id: string) => {
     const next = examples.find((each) => each.id === id)
     if (!next) return
@@ -189,7 +202,7 @@ export function Playground({ examples }: { examples: [Example, ...Example[]] }) 
               : lost ? 'The recording did not load. Check the connection and reload the page.'
                 : recorded ? 'Loading the recording…'
                   : status === 'loading' ? 'Starting the database in your browser. The first time, it has to be downloaded (0.3 MB)…'
-                    : 'Running…'}
+                    : 'Running… Press Stop to end it.'}
           </p>
         </div>
       )}

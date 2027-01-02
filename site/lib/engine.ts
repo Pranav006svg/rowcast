@@ -42,6 +42,10 @@ export class Engine {
     })
   }
 
+  get busy() {
+    return this.status === 'running'
+  }
+
   stop(message = 'Stopped. Nothing was changed.') {
     if (this.status === 'running') this.giveUp('halted', message)
   }

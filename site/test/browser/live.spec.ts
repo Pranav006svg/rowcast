@@ -104,6 +104,10 @@ test('a slow query is stopped after 5 seconds, and the page never waits for it',
   const pause = await longestPause(page, async () => {
     await run(page, SLOW)
     await expect(button(page, 'Stop')).toBeEnabled()
+    // The answer to the statement before is not shown as if it were the answer to this one.
+    await expect(page.getByText('Running… Press Stop to end it.')).toBeVisible()
+    await expect(page.locator('.result')).toHaveCount(0)
+    await expect(page.locator('svg.map')).toHaveCount(0)
     await expect(problem(page)).toContainText('Stopped, because it took too long. A statement may run for 5 seconds here. Nothing was changed.', { timeout: 15_000 })
   })
   expect(pause).toBeLessThan(1_000) // A test machine is busy. The measurements say more.
@@ -111,6 +115,21 @@ test('a slow query is stopped after 5 seconds, and the page never waits for it',
   await expect(page.locator('svg.map')).toBeVisible() // What it did so far can be watched.
   await run(page, 'SELECT name FROM members WHERE id = 1')
   await expect(rows(page)).toHaveText(['Changed before'])
+})
+
+test('an answer that comes just when the page says "Running" is still shown', async ({ page }) => {
+  // The worker answers after 300 milliseconds, which is when the old map goes.
+  let wait = 290
+  await page.route('**/worker.js*', async (route) => {
+    const answer = await route.fetch()
+    const late = `const send = postMessage.bind(self); self.postMessage = (told, ...rest) => setTimeout(() => send(told, ...rest), 'text' in told ? ${wait} : 0)`
+    await route.fulfill({ response: answer, body: `${late}\n${await answer.text()}` })
+  })
+  for (; wait <= 306; wait += 4) {
+    await start(page)
+    await run(page, 'SELECT name FROM cities')
+    await expect(rows(page)).toHaveCount(3)
+  }
 })
 
 test('Stop works while the engine is busy, and keeps what was changed before', async ({ page }) => {
