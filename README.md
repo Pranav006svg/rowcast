@@ -2,9 +2,15 @@
 
 [![CI](https://github.com/Pranav006svg/rowcast/actions/workflows/ci.yml/badge.svg)](https://github.com/Pranav006svg/rowcast/actions/workflows/ci.yml)
 
-Rowcast is a SQL database being written from scratch in Java, with a small neural network that will help it choose faster query plans.
+Rowcast is a SQL database I built from scratch in Java. You can type SQL on its web page and watch the engine move every row.
 
-**In progress.** It runs SQL with joins and groups from a small command-line shell and keeps the data in a file. A web page plays six recorded queries step by step, but it is not online yet and you cannot type your own SQL there. Transactions, crash recovery and the neural network are not built yet.
+**[Try it in your browser](https://pranav006svg.github.io/rowcast/)**. There is nothing to install.
+
+![A query with two joins on the site: rows move along coloured lines, one line for each table, and the result appears at the end](docs/rowcast.gif)
+
+*The query on the first page. The middle of the recording is sped up.*
+
+**In progress.** Transactions, crash recovery and a small neural network that will help to choose faster query plans are not built yet.
 
 ## Why
 
@@ -12,7 +18,9 @@ I've used MySQL since 10th standard and have made more than 50 databases with it
 
 ## Try it
 
-You need JDK 25. On Windows, use `gradlew.bat` and `rowcast.bat`.
+Open [the site](https://pranav006svg.github.io/rowcast/), choose an example or write your own SQL, and press Run. You get a small made-up library of your own: change it, break it, and press Reset.
+
+There is also a command-line shell, which keeps its data in a file. You need JDK 25. On Windows, use `gradlew.bat` and `rowcast.bat`.
 
 ```
 ./gradlew -q :shell:installDist
@@ -29,38 +37,43 @@ rowcast> SELECT name, COUNT(mark), AVG(mark) FROM students LEFT JOIN marks ON id
 
 `.steps on` shows every step of a query asking the one below for its next row, and `.indexes off` shows what an index saves. `.join loop`, `.join hash` and `.join index` choose how tables are joined. `.help` lists the rest.
 
-To watch recorded queries run, you need Node 24 and pnpm 12. Then open http://localhost:3000:
+To run the site on your own machine, you also need Node 24 and pnpm 12. Then open http://localhost:3000/rowcast:
 
 ```
+./gradlew :browser:forSite
 cd site
 pnpm install
 pnpm dev
 ```
 
-To run the tests: `./gradlew build`. With Node 24, `./gradlew :experiments:browser:browserCheck` compiles the engine to WebAssembly and fails if any answer differs from the JVM.
+To run the tests: `./gradlew build`. `./gradlew :browser:liveCheck` fails if the engine in the browser answers an example in another way than the one on the JVM.
 
-## What is here
+## How a query travels
 
-- [`Database`](engine/src/main/java/rowcast/query/Database.java) is the front door: SQL in, rows out. [`Binder`](engine/src/main/java/rowcast/query/Binder.java) checks names and types before anything runs, [`Planner`](engine/src/main/java/rowcast/query/Planner.java) stacks up the steps, and each [`Step`](engine/src/main/java/rowcast/query/Step.java) asks the one below for [one row at a time](docs/ARCHITECTURE.md#running-a-query).
-- [`Joins`](engine/src/main/java/rowcast/query/Joins.java) picks one of [three ways to join](docs/ARCHITECTURE.md#joining-tables): [`NestedLoopJoin`](engine/src/main/java/rowcast/query/NestedLoopJoin.java), [`HashJoin`](engine/src/main/java/rowcast/query/HashJoin.java) or [`IndexJoin`](engine/src/main/java/rowcast/query/IndexJoin.java). [`Group`](engine/src/main/java/rowcast/query/Group.java) puts rows into [groups](docs/ARCHITECTURE.md#groups), and [`Tally`](engine/src/main/java/rowcast/query/Tally.java) works out `COUNT`, `SUM`, `AVG`, `MIN` and `MAX`.
-- [`Formula`](engine/src/main/java/rowcast/query/Formula.java) works out expressions, with SQL's true, false and unknown. [`Change`](engine/src/main/java/rowcast/query/Change.java) collects what an `INSERT`, `UPDATE` or `DELETE` will do and checks it before the first row is written.
-- [`Catalog`](engine/src/main/java/rowcast/catalog/Catalog.java) remembers the tables, columns and indexes, in a table of its own.
-- [`Shell`](shell/src/main/java/rowcast/shell/Shell.java) is the command-line program.
-- [`Parser`](engine/src/main/java/rowcast/sql/Parser.java) turns SQL text into a [tree](docs/ARCHITECTURE.md#reading-sql), with one method for each level of precedence and no library. It reads `CREATE TABLE`, `CREATE INDEX`, `INSERT`, `UPDATE`, `DELETE` and `SELECT` with `JOIN`, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY` and `LIMIT`. [`Tokenizer`](engine/src/main/java/rowcast/sql/Tokenizer.java) cuts the text into words, and [`SqlException`](engine/src/main/java/rowcast/sql/SqlException.java) draws the line and the `^`.
-- [`Storage`](engine/src/main/java/rowcast/storage/Storage.java) is the only way the engine reads or writes pages. [`FileStorage`](engine/src/main/java/rowcast/disk/FileStorage.java) keeps them in a file and [`MemoryStorage`](engine/src/main/java/rowcast/storage/MemoryStorage.java) in memory, for the browser. Both pass the same tests. A file that is already open is refused, so two programs cannot overwrite each other.
-- [`BufferPool`](engine/src/main/java/rowcast/storage/BufferPool.java) keeps pages in memory. A page in use cannot leave, and a changed page is written when it leaves, on flush or on close. [`EvictionOrder`](engine/src/main/java/rowcast/storage/EvictionOrder.java) picks the page to give up, so that a table scan does not push out the popular ones.
-- [`Page`](engine/src/main/java/rowcast/storage/Page.java) lays out rows inside 4 KB. A row is found by page number and slot number, which stay the same when the row moves inside its page.
-- [`BPlusTree`](engine/src/main/java/rowcast/index/BPlusTree.java) is an index: look up a key, or walk through a range in order. Several rows may have the same key. [`KeyFormat`](engine/src/main/java/rowcast/index/KeyFormat.java) turns values into bytes that sort correctly, and [`TreeChecker`](engine/src/main/java/rowcast/index/TreeChecker.java) reads a whole tree and fails if it breaks a rule.
-- [`PageSpace`](engine/src/main/java/rowcast/storage/PageSpace.java) lets tables and indexes share one file. Every page names its type and its owner, and freed pages are used again.
-- [`Pager`](engine/src/main/java/rowcast/storage/Pager.java) gives each page a checksum when it is written and checks it when it is read. A changed byte is reported as a damaged page, not returned as data.
-- [`RowFormat`](engine/src/main/java/rowcast/row/RowFormat.java) turns integers, decimals, text, booleans, dates and nulls into bytes. Each row also stores which transaction created it and which deleted it. Transactions themselves do not exist yet.
-- [`Trace`](engine/src/main/java/rowcast/trace/Trace.java) reports page reads and writes, what the buffer pool does with each page, row changes, each token and part of a statement, every row that one step of a query gives to the next, what a join looks up and which group a row goes into, and every tree node that is visited, split or merged, as they happen.
-- [`site`](site) is the page that plays a recorded query: the rows moving along a map, the pages in memory, the way through an index and the SQL behind each step. [`state.ts`](site/lib/state.ts) works out every moment from the engine's events alone, and [`layout.ts`](site/lib/layout.ts) draws the map from the plan, so [no query has its own drawing](docs/ARCHITECTURE.md#how-the-player-works). [`RecordRuns`](browser/src/main/java/rowcast/browser/RecordRuns.java) makes the recordings, and CI fails if the engine would now record something else.
-- [`experiments/browser`](experiments/browser) runs the engine code, and other database-shaped work, on the JVM and as WebAssembly, and compares the two. CI does this in Node; `browsers.mjs` does it in Chromium, Firefox and WebKit.
-- [`experiments/pool`](experiments/pool) compares ways to run the buffer pool and counts what it saves.
-- [`experiments/tree`](experiments/tree) counts what the index saves, breaks the tree on purpose to see if the tests notice, and draws a small tree step by step.
-- [`experiments/sql`](experiments/sql) shows a statement step by step, asks SQLite about precedence, measures the three ways to join, and breaks the parser and the query engine on purpose.
-- [The architecture](docs/ARCHITECTURE.md) describes the full design, most of which is not built yet.
+```mermaid
+flowchart TD
+    SQL([Your SQL]) --> Parser["Parser<br>text to a tree"]
+    Parser --> Binder["Binder<br>checks names and types"]
+    Binder --> Planner["Planner<br>stacks up the steps"]
+    Planner --> Steps["Steps<br>one row at a time"]
+    Steps --> Tree["B+ tree<br>finds rows by key"]
+    Steps --> Pool["Buffer pool<br>keeps pages in memory"]
+    Tree --> Pool
+    Pool --> Storage[("Storage<br>a file, or memory in the browser")]
+    Steps --> Rows([Your rows])
+    Steps -.->|events| Site["The site draws<br>what happened"]
+```
+
+- **SQL to a tree.** [`Tokenizer`](engine/src/main/java/rowcast/sql/Tokenizer.java) cuts the text into words and [`Parser`](engine/src/main/java/rowcast/sql/Parser.java) turns them into a [tree](docs/ARCHITECTURE.md#reading-sql), without a library. [`SqlException`](engine/src/main/java/rowcast/sql/SqlException.java) knows the place of a mistake.
+- **Checks and a plan.** [`Binder`](engine/src/main/java/rowcast/query/Binder.java) checks everything before the first row is read, with the tables that [`Catalog`](engine/src/main/java/rowcast/catalog/Catalog.java) remembers. [`Planner`](engine/src/main/java/rowcast/query/Planner.java) makes the steps.
+- **Steps.** Each [`Step`](engine/src/main/java/rowcast/query/Step.java) asks the one below for [one row at a time](docs/ARCHITECTURE.md#running-a-query). There are [three ways to join](docs/ARCHITECTURE.md#joining-tables) in [`Joins`](engine/src/main/java/rowcast/query/Joins.java), [groups](docs/ARCHITECTURE.md#groups) in [`Group`](engine/src/main/java/rowcast/query/Group.java), and [`Change`](engine/src/main/java/rowcast/query/Change.java) checks a whole `INSERT`, `UPDATE` or `DELETE` before it writes a row.
+- **Index.** [`BPlusTree`](engine/src/main/java/rowcast/index/BPlusTree.java) looks up a key or walks through a range in order. [`TreeChecker`](engine/src/main/java/rowcast/index/TreeChecker.java) reads a whole tree and fails if it breaks a rule.
+- **Memory.** [`BufferPool`](engine/src/main/java/rowcast/storage/BufferPool.java) keeps pages in memory, and [`EvictionOrder`](engine/src/main/java/rowcast/storage/EvictionOrder.java) picks the one to give up, so that a full scan does not push out the popular ones.
+- **Pages.** [`Page`](engine/src/main/java/rowcast/storage/Page.java) lays out rows inside 4 KB, [`RowFormat`](engine/src/main/java/rowcast/row/RowFormat.java) turns values into bytes, and [`Pager`](engine/src/main/java/rowcast/storage/Pager.java) gives each page a checksum. [`Storage`](engine/src/main/java/rowcast/storage/Storage.java) is the only way to a [file](engine/src/main/java/rowcast/disk/FileStorage.java) or to [memory](engine/src/main/java/rowcast/storage/MemoryStorage.java).
+- **Events.** Every layer reports what it does through [`Trace`](engine/src/main/java/rowcast/trace/Trace.java). [`state.ts`](site/lib/state.ts) works out each moment from these events alone, and [`layout.ts`](site/lib/layout.ts) draws the map from the plan, so [no query has its own drawing](docs/ARCHITECTURE.md#how-the-player-works).
+- **In the browser.** [`Session`](browser/src/main/java/rowcast/browser/Session.java) gives each visitor a library and [stops what takes too long](docs/ARCHITECTURE.md#live-in-the-browser). It is the same engine, compiled to WebAssembly.
+
+The [experiments](experiments) measure all this and put mistakes into the code on purpose to see if the tests notice. [The architecture](docs/ARCHITECTURE.md) describes the full design, also the parts that are not built yet.
 
 ## Results so far
 
@@ -123,11 +136,20 @@ It helps little when rows are wanted at random or the whole table is scanned, an
 
 **Which page leaves.** With a table scan running beside lookups and a pool a tenth of the table's size, 69.1% of lookups found their page in memory, against 43.0% with the usual least-recently-used rule. In a few other cases that rule was slightly better. [The comparison](bench/results/2026-12-24-eviction.md).
 
-**In the browser.** These numbers come from an experiment shaped like the engine, not the engine itself. The WebAssembly build gave the same answers as the JVM in Chromium, Firefox and WebKit. In Chromium it was 1.4 to 5.1 times slower, depending on the work. Compiling to JavaScript instead gave wrong results for the neural network, so Rowcast will not use it. [Numbers, machine and commands](bench/results/2026-12-22-browser.md).
+**The site.** A first visit downloads about 445 kB, 231 kB of it the engine. The first query was on the map after 1.1 to 1.3 seconds on a normal mobile connection and 3.5 to 3.8 seconds on a slow one. This was measured in three browsers on a fast laptop with a slowed-down connection, not on a phone. [All times and the command](bench/results/2027-01-02-site.md).
+
+**WebAssembly.** An early experiment shaped like the engine gave the same answers as the JVM in Chromium, Firefox and WebKit. In Chromium it was 1.4 to 5.1 times slower, depending on the work. Compiling to JavaScript instead gave wrong results for the neural network, so Rowcast does not use it. [Numbers, machine and commands](bench/results/2026-12-22-browser.md).
+
+## Three decisions
+
+- **One row at a time.** Each step asks the one below for its next row. That is easy to read and to draw, and a `LIMIT` stops the work early. Given up: speed, because handling many rows at once is faster.
+- **One statement at a time.** The engine finishes one statement before it starts the next, so it can run in a browser tab and needs no locks inside. Given up: one database cannot use several processor cores.
+- **A full scan may not fill the memory.** New pages wait in a second list until they are used again, as in MySQL. Given up: some simplicity, and in a few cases the usual rule [was slightly better](bench/results/2026-12-24-eviction.md).
 
 ## Limits today
 
-- The web page plays recordings only. A recording keeps at most 12,000 events; one of the six had more, and the page says where it was cut. It has been tested in Chromium, Firefox and WebKit at phone sizes, but not yet on a real phone.
+- On the site, a statement may run for 5 seconds, hold 50,000 rows and have 5,000 characters, and the page says so when a limit is reached. The map shows the first 12,000 events of a run. Everything is gone when the tab is closed.
+- A browser without WebAssembly gets six recorded runs, labelled as recordings. The site has been tested in Chromium, Firefox and WebKit at phone sizes, but not yet on a real phone.
 - There is no `RIGHT JOIN`, `DISTINCT`, `LIKE`, `UNION` or query inside a query, and tables cannot be changed or dropped. Only the first mistake in a statement is reported.
 - An index is used only for `column = value`. A range such as `age > 18` reads the whole table.
 - Tables are joined in the order they are written, and `WHERE` is tested after all joins. With a join, no index is used for `WHERE`.
