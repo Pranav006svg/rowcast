@@ -5,7 +5,7 @@ import { decode, type Kind, type PlanStep, type Run, type RunFile, type RunSumma
 const folder = new URL('../../public/runs/', import.meta.url)
 const read = (name: string): unknown => JSON.parse(readFileSync(new URL(name, folder), 'utf8'))
 export const index = read('index.json') as RunSummary[]
-export const runs: Run[] = index.map(({ id }) => decode(read(`${id}.json`) as RunFile))
+export const runs: (Run & { id: string })[] = index.map(({ id }) => ({ ...decode(read(`${id}.json`) as RunFile), id }))
 export function run(id: string): Run {
   const found = runs.find((each) => each.id === id)
   if (!found) throw new Error(`no run ${id}`)

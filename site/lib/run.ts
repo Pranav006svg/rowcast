@@ -49,9 +49,6 @@ export interface Table {
 export interface TreeNode { tree: number; page: number; level: number; keys: string[]; children: number[] }
 
 interface Before {
-  id: string
-  name: string
-  question: string
   sql: string
   frames: number
   tables: Table[]
@@ -59,7 +56,9 @@ interface Before {
   pool: Record<string, number>
   nodes: TreeNode[]
   columns: string[]
+  /** The first rows of the result. */
   rows: string[][]
+  rowCount: number
   /** How many events the run had. The file may hold only the first ones. */
   total: number
 }

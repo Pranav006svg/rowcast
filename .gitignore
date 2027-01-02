@@ -11,3 +11,6 @@ node_modules/
 
 # Databases made while trying the shell
 *.db
+
+# The engine as WebAssembly, made by ./gradlew :browser:forSite
+site/public/engine/

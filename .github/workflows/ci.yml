@@ -29,7 +29,9 @@ jobs:
       - name: SQLite groups operators as the parser does
         run: ./gradlew :experiments:sql:precedenceCheck
       - name: The recordings of the site are what the engine does now
-        run: ./gradlew :experiments:sql:recordRuns && git diff --exit-code site/public/runs
+        run: ./gradlew :browser:recordRuns && git diff --exit-code site/public/runs
+      - name: The engine that visitors get answers like the recordings
+        run: ./gradlew :browser:liveCheck
 
   site:
     runs-on: ubuntu-latest

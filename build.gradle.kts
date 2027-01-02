@@ -6,7 +6,7 @@ repositories { mavenCentral() }
 
 spotless {
     java {
-        target("engine/src/**/*.java", "shell/src/**/*.java", "experiments/*/src/**/*.java")
+        target("browser/src/**/*.java", "engine/src/**/*.java", "shell/src/**/*.java", "experiments/*/src/**/*.java")
         googleJavaFormat("2.0.0").aosp()
     }
 }

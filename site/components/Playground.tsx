@@ -30,7 +30,7 @@ function usePhone(): boolean {
 
 export function Playground({ runs }: { runs: RunSummary[] }) {
   const [id, setId] = useState(runs[0]?.id ?? '')
-  const [run, setRun] = useState<Run | null>(null)
+  const [run, setRun] = useState<Run & { id: string } | null>(null)
   const [failed, setFailed] = useState(false)
   const summary = runs.find((each) => each.id === id)
 
@@ -49,7 +49,7 @@ export function Playground({ runs }: { runs: RunSummary[] }) {
         if (!answer.ok) throw new Error(`${answer.status}`)
         return answer.json() as Promise<RunFile>
       })
-      .then((file) => setRun(decode(file)))
+      .then((file) => setRun({ ...decode(file), id }))
       .catch(() => { if (!stop.signal.aborted) setFailed(true) })
     return () => stop.abort()
   }, [id])
