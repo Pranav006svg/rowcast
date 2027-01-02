@@ -43,7 +43,9 @@ export function usePlayer(run: Run | null, atEnd: boolean): Player | null {
   const at = kept.run === run ? kept : beginning(run, atEnd)
   if (at !== kept) setAt(at)
   const { stop, playing, selected, detail } = at
-  const change = (part: Partial<typeof at>) => setAt((old) => ({ ...old, ...part }))
+  // Only for the run that it was meant for. The timer of a run that plays can fire once more after
+  // the next run is there, and would take that one away from its result.
+  const change = (part: Partial<typeof at>) => setAt((old) => (old.run === run ? { ...old, ...part } : old))
 
   const perSecond = SPEEDS[speed]?.stops ?? 1
   const stops = useMemo(() => (run ? stopsFor(run, detail) : [0]), [run, detail])

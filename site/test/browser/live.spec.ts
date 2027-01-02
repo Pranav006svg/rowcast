@@ -58,6 +58,20 @@ test('own SQL runs, and its result is there at once', async ({ page }) => {
   await expect(rows(page)).toHaveCount(2)
 })
 
+test('a run that still plays does not move the next one away from its result', async ({ page }) => {
+  await start(page)
+  await page.getByLabel('Speed').selectOption('Fast')
+  for (let i = 1; i <= 12; i++) {
+    await run(page, `SELECT name FROM members WHERE id = ${i} OR id = 1200`)
+    await expect(rows(page)).toHaveCount(2)
+    const [, at, last] = await page.locator('.place').innerText().then((text) => /Stop ([\d,]+) of ([\d,]+)/.exec(text) ?? [])
+    expect(at, `query ${i}`).toBe(last)
+    await expect(button(page, 'Play')).toBeVisible()
+    await button(page, 'Play').click()
+    await expect(page.locator('.place')).not.toHaveText(`Stop ${last} of ${last}`)
+  }
+})
+
 test('a mistake is marked where it is, in plain words', async ({ page }) => {
   await start(page)
   await run(page, 'SELECT name\nFORM members')
