@@ -355,4 +355,22 @@ One query can send thousands of events, so the player moves in stops. A stop is 
 
 Given up: working out each moment from the start costs more than keeping copies, and recordings are limited partly for that reason. Plans where the right side of a join is itself a join would need a new layout; the planner does not make them today.
 
+**Fast-forward.** When more than a few rows in a row all go the same way, as the 1,200 members of one example do, Play shows the first ones, hurries through the middle and slows down for the last ones. The page says that it does, how many times as fast, and for which rows. Every row is still counted, and Next still goes one stop at a time.
+
+### Live in the browser
+
+A visitor's SQL runs in their own browser, in a worker beside the page, on a library in memory that only they have. No SQL leaves the browser.
+
+- **Limits.** A trace listener counts while a statement runs and stops it at 5 seconds, 50,000 rows held, 10 million characters of rows, or 1,000 pages. A statement may have 5,000 characters. Each limit has its own sentence on the screen. A statement that was stopped leaves no change: the pages are copied before each statement and put back.
+- **Stop.** A busy worker cannot hear a message. Shared memory would solve that, but it needs headers that GitHub Pages cannot send. So Stop ends the worker and starts a new one with the pages as they were after the last finished statement. If the engine does not answer for 10 seconds, the page does the same by itself.
+- **Errors.** The engine says where the mistake is, and the page marks that place. SQL, names and data are always written as text, never as HTML.
+- **Without WebAssembly**, or if the engine does not load, the page plays the recorded runs and says that they are recordings. Tests run with WebAssembly turned off.
+- **The same answers.** `liveCheck` runs each example in the WebAssembly build and compares it, event by event, with what the JVM recorded.
+
+Given up: copying the pages before each statement takes time and memory, which is fine for a library of 44 pages and would not be for a large database.
+
+### Publishing
+
+GitHub Actions builds the engine, tests it, puts it into the site, tests the site in three browsers, and then publishes exactly those files to GitHub Pages. If any check fails, nothing is published. The site lives under `/rowcast/`, and the tests serve it under the same path, so a wrong path fails before it is online.
+
 Next.js and TypeScript, hosted free. Keyboard use, reduced motion, small screens and strong contrast are requirements.
