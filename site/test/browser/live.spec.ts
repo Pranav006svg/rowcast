@@ -120,6 +120,12 @@ test('Stop works while the engine is busy, and keeps what was changed before', a
   await run(page, SLOW)
   await button(page, 'Stop').click()
   await expect(problem(page)).toContainText('Stopped. Nothing was changed.')
+  // The old message goes while the next statement runs, or that one would look stopped too.
+  await run(page, SLOW)
+  await expect(button(page, 'Stop')).toBeEnabled()
+  await expect(problem(page)).toHaveCount(0)
+  await button(page, 'Stop').click()
+  await expect(problem(page)).toContainText('Stopped. Nothing was changed.')
   await run(page, 'SELECT name FROM cities WHERE id = 9')
   await expect(rows(page)).toHaveText(['Pune'])
 })

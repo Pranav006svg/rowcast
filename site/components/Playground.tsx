@@ -125,9 +125,11 @@ export function Playground({ examples }: { examples: [Example, ...Example[]] }) 
   const own = text.trim() !== example.sql
   const step = player && player.selected !== null ? player.run.plan[player.selected] : undefined
   const marked = player && player.run.sql === text ? <Sql run={player.run} step={player.selected ?? player.state.active} /> : null
-  const stopped = run?.outcome === 'stopped'
+  // What went wrong before says nothing about the statement that runs now.
+  const running = status === 'running'
+  const stopped = run?.outcome === 'stopped' && !running
   return (
-    <main className="playground" data-busy={status === 'running' || undefined}>
+    <main className="playground" data-busy={running || undefined}>
       <div className="intro">
         <header>
           <h1>Rowcast</h1>
@@ -159,7 +161,7 @@ export function Playground({ examples }: { examples: [Example, ...Example[]] }) 
           {recorded
             ? <pre className="sql">{marked ?? text}</pre>
             : <Editor
-                text={text} method={method} problem={problem} running={status === 'running'} ready={status === 'ready'} tables={tables} marked={marked}
+                text={text} method={method} problem={running ? null : problem} running={running} ready={status === 'ready'} tables={tables} marked={marked}
                 onText={(next) => { setText(next); setProblem(null) }} onMethod={setMethod}
                 onRun={() => { if (text.trim()) ask(text, method, true) }} onStop={() => engine.current?.stop()} onReset={reset}
               />}
